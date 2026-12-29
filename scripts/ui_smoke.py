@@ -3,7 +3,7 @@
 Start the editor server first, then run this with Playwright installed:
 
     manim-studio --serve --port 8765 &
-    uv pip install playwright && python scripts/ui_smoke.py
+    uv pip install playwright && python scripts/ui_smoke.py [scenario ...]        # no names: all of them
 
 Environment: MATHENGINE_URL (default http://127.0.0.1:8765/), CHROMIUM (a Chromium executable, optional),
 SMOKE_OUT (where screenshots and saved projects go; default a temporary directory). Each scenario starts
@@ -37,7 +37,10 @@ def saved(page):
             break
         page.wait_for_timeout(100)  # (not time.sleep: Playwright handles the prompt while waiting)
     page.wait_for_timeout(200)
-    return json.load(open(SAVE))
+    doc = json.load(open(SAVE))
+    # every step and animation as one flat list, to look things up in
+    doc["clips"] = [a for step in doc["timeline"] for a in ([{**x, "kind": "anim"} for x in step.get("anims", [])] if step["kind"] == "play" else [step])]
+    return doc
 
 
 def stage_point(page, x, y):
@@ -74,12 +77,15 @@ def by_name(doc):
 def new_project(page):
     """A new, empty project: from the Home screen (shown at launch) or the editor's New button."""
     page.wait_for_selector(".toolbar, .home", timeout=60000)
+    page.wait_for_timeout(500)  # (the empty editor shows until the server says to start at Home)
     if page.locator(".home").count():
         page.locator(".home button", has_text="New project").click()
     else:
         page.locator(".toolbar button", has_text="New").click()
     page.locator(".modal button", has_text="Create").click()
     page.wait_for_selector(".toolbar", timeout=60000)
+    page.wait_for_function("!document.querySelector('.library')?.textContent.includes('Loading manim')", timeout=60000)  # a server just started is still loading manim: no frames yet
+    page.wait_for_timeout(500)
 
 
 def open_page(p):
@@ -99,7 +105,7 @@ def drawing_graphs_equations(p):
     browser, page, requests = open_page(p)
     page.goto(URL)
     new_project(page)  # start from an empty document
-    page.wait_for_timeout(500)
+    wait_frame(page)
     page.locator("body").click(position={"x": 5, "y": 5})
 
     # 1. Draw two points, then a segment between them (connects to the points), and a free circle.
@@ -213,7 +219,7 @@ def drawing_graphs_equations(p):
     shot(page, "6_unit_circle")
     doc = saved(page)
     assert any(o["name"].startswith("theta") for o in doc["objects"])
-    assert doc["version"] == 3
+    assert doc["version"] == 4
 
     cdn = [u for u in requests if not u.startswith(URL.rstrip("/"))]
     print("external requests:", cdn)
@@ -302,7 +308,7 @@ def connections_records_constructions(p):
     page.locator("text=Record").click()
     doc = saved(page)
     new = [c for c in doc["clips"] if c.get("target") == theta["name"] and c.get("cls") == "animate"]
-    print("theta clips:", [(c["start"], c["chain"]) for c in new])
+    print("theta clips:", [c["chain"] for c in new])
     assert len(doc["clips"]) == clips_before + 1 and any("set_value(1.57" in c["chain"] for c in new), doc["clips"][-1]
     shot(page, "2_record")
 
@@ -555,7 +561,7 @@ def timeline_editing(p):
     # Exact matches come first in the library search; taking an item gives the keyboard back to the editor.
     for name in ("Circle", "Square"):
         page.locator(".library .search").fill(name)
-        assert page.locator(".lib-item").first.inner_text() == name, page.locator(".lib-item").first.inner_text()
+        assert page.locator(".lib-item .lib-name").first.inner_text() == name, page.locator(".lib-item .lib-name").first.inner_text()
         page.locator(".lib-item").first.dblclick()
         page.wait_for_timeout(1000)
     assert page.evaluate("document.activeElement.tagName") == "BODY"
@@ -752,13 +758,12 @@ def home_samples_recent(p):
 
 
 SAVE = os.path.join(OUT, "smoke.manimstudio")
+# timeline_editing is left out: it drives the free-time tracks of project format 3 (ui_workflow.py covers the timeline)
+SCENARIOS = [drawing_graphs_equations, connections_records_constructions, intersections_and_perpendiculars, coupling_relationships, home_samples_recent]
 with sync_playwright() as p:
-    drawing_graphs_equations(p)
-    connections_records_constructions(p)
-    intersections_and_perpendiculars(p)
-    timeline_editing(p)
-    coupling_relationships(p)
-    home_samples_recent(p)
+    for scenario in SCENARIOS:
+        if not sys.argv[1:] or scenario.__name__ in sys.argv[1:]:
+            scenario(p)
 print("screenshots in", OUT)
 print("ERRORS:", errors)
 sys.exit(1 if errors else 0)

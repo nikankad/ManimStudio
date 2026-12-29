@@ -3,7 +3,7 @@ import { api } from './api';
 import { Inspector } from './components/Inspector';
 import { Library } from './components/Library';
 import { SharedLists } from './components/ParamField';
-import { Panels, Toolbar, useShortcuts } from './components/Panels';
+import { importedMessage, Panels, Toolbar, useShortcuts } from './components/Panels';
 import { Timeline } from './components/Timeline';
 import { Viewport } from './components/Viewport';
 import { CodeEditor } from './components/CodeEditor';
@@ -53,7 +53,10 @@ export function App() {
         if (r.home) return setState({ home: true });
         loadDoc(r.doc, r.path);
         if (r.recovery?.length) setState({ restore: r.recovery[0] });
-        if (r.imported) setState({ centerTab: 'code', dirty: true });
+        if (r.imported) {
+          setState({ centerTab: 'code', dirty: true });
+          toast(importedMessage(r.imported.split(/[\\/]/).pop()!, r));
+        }
       })
       .then(loadCatalog)
       .catch((e) => toast(String(e)));

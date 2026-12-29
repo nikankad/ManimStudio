@@ -13,7 +13,7 @@ import copy
 import functools
 from pathlib import Path
 
-from .project import new_project
+from .project import editing, new_project, scene_docs
 from .timeline import add as _add, anim as _a, animate as _animate, group as _group, number, play as _play, switch as _switch, wait as _wait
 
 THUMBS = Path(__file__).parent / "samples"
@@ -189,7 +189,20 @@ def coupling() -> dict:
     return _doc("Coupling", objects, steps)
 
 
+def circle_area() -> dict:
+    """A video in three scenes, written as a manim file (samples/circle_area.py) and opened as a project."""
+    return copy.deepcopy(_from_code("circle_area"))
+
+
+@functools.lru_cache(maxsize=None)
+def _from_code(name: str) -> dict:
+    from .importer import import_code
+
+    return import_code((THUMBS / f"{name}.py").read_text(encoding="utf-8")).doc
+
+
 SAMPLES = [
+    ("circle_area", "Why the area is πR²", "A video in three scenes: a circle is cut into rings, which unroll into a triangle.", circle_area),
     ("derivative", "The derivative is a slope", "A tangent slides along a curve while its slope traces the derivative on the right.", derivative),
     ("riemann", "Riemann sums", "Rectangles under a curve get thinner until they fill the area; the area is computed live.", riemann),
     ("orthocenter", "Altitudes of a triangle", "The three altitudes meet in one point that follows the vertices wherever they go.", orthocenter),
@@ -216,7 +229,9 @@ def _duration(sid: str) -> float:
     """The sample's length as manim plays it (measured once)."""
     from . import runtime
 
-    return round(runtime.run(sample(sid), None, render=False).duration, 2)
+    doc = sample(sid)
+    scenes = [editing(doc, d["scene"]["name"]) for d in scene_docs(doc)] if doc.get("scenes") else [doc]
+    return round(sum(runtime.run(d, None, render=False).duration for d in scenes), 2)
 
 
 def sample(sid: str) -> dict:

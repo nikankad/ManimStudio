@@ -5,6 +5,7 @@ import {
   addAnimation, addObject, addStep, newObjectPos, coupleObjects, detachObjects, docLayout, getState, sceneCalls, selectClips, selectedObjectIds, selectObjects, setState, timecode, toast, toggleObjectSelection,
   uncoupleObjects, updateDoc, useStore, addMarker, selectMarker,
 } from '../store';
+import { pictureOf } from '../pictures';
 import { MARKER_CATEGORIES, markerTime } from '../timeline';
 import { markerWhere } from './Timeline';
 import type { MarkerCategory } from '../types';
@@ -139,13 +140,14 @@ function leaveSearch() {
 }
 
 function LibItem({ entry, onActivate, label }: { entry: CatalogEntry; onActivate: (e: CatalogEntry) => void; label?: string }) {
+  const picture = entry.kind === 'mobject' ? pictureOf(entry.name) : undefined;
   return (
     <div
-      className={`lib-item ${entry.kind}`}
+      className={`lib-item ${entry.kind} ${picture ? 'pictured' : ''}`}
       draggable
       tabIndex={0}
       role="button"
-      title={entry.doc || entry.name}
+      title={`${entry.name}${entry.doc ? `: ${entry.doc}` : ''}\nDrag it ${entry.kind === 'mobject' ? 'onto the canvas' : 'onto an object or the timeline'}, or double-click (or +) to add it at the playhead`}
       onKeyDown={(ev) => {
         if (ev.key !== 'Enter' && ev.key !== ' ') return; // add it, as a double-click does
         ev.preventDefault();
@@ -164,7 +166,10 @@ function LibItem({ entry, onActivate, label }: { entry: CatalogEntry; onActivate
         onActivate(entry);
       }}
     >
-      {label ?? entry.name}
+      {picture && <span className="lib-pic" style={picture} aria-hidden />}
+      <span className="lib-name">{label ?? entry.name}</span>
+      <button className="lib-add" tabIndex={-1} aria-label={`Add ${entry.name}`} title="Add it at the playhead"
+        onClick={(ev) => { ev.stopPropagation(); leaveSearch(); onActivate(entry); ev.currentTarget.blur(); }} onDoubleClick={(ev) => ev.stopPropagation()}>+</button>
     </div>
   );
 }

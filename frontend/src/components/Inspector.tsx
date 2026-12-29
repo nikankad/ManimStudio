@@ -19,7 +19,7 @@ import { RepeatFields } from './Repeat';
 import { EquationSection, TermsClipEditor } from './EquationEditor';
 import { CONTROLLED_ARGS, isCoupled, isFollow, isRedraw, ownsPosition, standsAlone } from '../construct';
 import { addKey, CAMERA, CAMERA_NAME, CHANNELS, channelsOf, deleteKey, fixKey, keyframes, setBaseValue, setKeyArgs, setKeyValue, valueBefore, type Channel, type Key, type KeyValue } from '../keyframes';
-import { coupleObjects, detachObjects, duplicateObjects, selectedObjectIds, uncoupleObjects, unwrapBlock } from '../store';
+import { coupleObjects, detachObjects, duplicateObjects, selectedObjectIds, moduleCode, uncoupleObjects, unwrapBlock } from '../store';
 import { keys } from '../keys';
 
 const TEXT_CTORS = new Set(['Text', 'Tex', 'MathTex', 'MarkupText', 'Paragraph', 'Title', 'SingleStringMathTex']);
@@ -373,7 +373,7 @@ async function matchingObject(doc: SceneDoc, owner: string, accepts?: string[]):
   for (const o of doc.objects) {
     if (o.name === owner) continue;
     if (!accepts?.length) return o.name;
-    const sig = await api.signature(o.ctor, doc.header, objectClasses(doc)).catch(() => null);
+    const sig = await api.signature(o.ctor, moduleCode(doc), objectClasses(doc)).catch(() => null);
     const cls = sig?.returns || o.ctor;
     if (accepts.includes(cls)) return o.name;
   }
@@ -383,7 +383,7 @@ async function matchingObject(doc: SceneDoc, owner: string, accepts?: string[]):
 /** New object built by a factory method of another (axes.plot, axes.get_area…), required args prefilled. */
 async function createFrom(owner: string, cls: string, method: string) {
   const { doc } = getState();
-  const sig = await api.signature(`${cls}.${method}`, doc.header, objectClasses(doc)).catch(() => null);
+  const sig = await api.signature(`${cls}.${method}`, moduleCode(doc), objectClasses(doc)).catch(() => null);
   const initial: Args = {};
   for (const p of sig?.params ?? []) {
     if (!p.required) continue;

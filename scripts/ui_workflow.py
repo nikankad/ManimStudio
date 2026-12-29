@@ -64,6 +64,12 @@ def page_in(browser, url, width=1500, height=900):
     return ctx, pg
 
 
+def add_step(pg, name):
+    """Timeline: + Step, then what to add."""
+    pg.get_by_role("button", name="+ Step").click()
+    pg.get_by_role("menuitem", name=name, exact=True).click()
+
+
 def new_project(pg, name=None):
     pg.get_by_text("New project…").first.click()
     dlg = pg.get_by_role("dialog", name="New project")
@@ -1448,7 +1454,8 @@ def keyframe_regressions(b):
                         assert "c.animate(rate_func=there_and_back).scale(3)" in src
                         assert "self.play(c.animate.scale(3))" in src
                 assert not pg.errors, (case, pg.errors)
-                assert not pg.locator(".toast").count(), (case, pg.locator(".toast").all_inner_texts())
+                toasts = [t for t in pg.locator(".toast").all_inner_texts() if not t.startswith("Opened ")]
+                assert not toasts, (case, toasts)
                 ctx.close()
 
 
@@ -1624,7 +1631,7 @@ def computed_steps(b):
         assert "        self.play(*[FadeOut(m, shift=DOWN) for m in [a, b]])\n" in src, src
 
         # a new value from the toolbar
-        pg.get_by_role("button", name="+ Value").click()
+        add_step(pg, "Value")
         assert pg.locator(".inspector h3", has_text="Value").count() == 1
         assert "value1 = 1" in source()
         assert not pg.errors, pg.errors
@@ -1678,7 +1685,7 @@ def blocks(b):
         assert "for i" not in src and "else" not in src and "        self.play(c.animate.shift(RIGHT), run_time=0.5)\n        self.wait()\n" in src, src
         # + Repeat around the selected clip; Delete takes the whole block
         pg.locator(".tl-lanes .clip.step.pause").click()
-        pg.get_by_role("button", name="+ Repeat").click()
+        add_step(pg, "Repeat")
         assert "        for i in range(2):\n            self.wait()\n" in source()
         pg.locator(".tl-lanes .clip.block-bar").first.click()
         pg.keyboard.press("Shift+Delete")
@@ -1867,7 +1874,7 @@ def repeat_loops(b):
         pg.locator(".inspector .chip", has_text="Point at coordinates").click()
         pg.wait_for_timeout(500)
         pg.locator(".tl-lanes .clip.anim", has_text="P").first.click()
-        pg.get_by_role("button", name="+ Repeat").click()
+        add_step(pg, "Repeat")
         pg.wait_for_timeout(300)
         insp = pg.locator(".inspector")
         insp.get_by_label("Loop kind").select_option("range")
@@ -1974,7 +1981,98 @@ def wording(b):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def scenes(b):
+    """A project is a whole video: its scenes are the timeline's tabs, which switch, rename, add, move and delete them;
+    the Code tab is the whole file, and Export makes one video of them all."""
+    code = ("from manim import *\n\n\nclass One(Scene):\n    def construct(self):\n        c = Circle()\n        self.play(Create(c))\n\n\n"
+            "# How wide the square is\nWIDTH = 3\n\n\nclass Two(Scene):\n    def construct(self):\n        s = Square(WIDTH)\n        self.play(FadeIn(s))\n        self.wait()\n")
+    file = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "video.py")
+    open(file, "w").write(code)
+    with editor(file) as (url, home):
+        ctx, pg = page_in(b, url)
+        area = pg.locator(".code-monitor textarea").first
+        tabs = lambda: [re.sub(r"^\d+\s*", "", t) for t in pg.locator(".seq-tab").all_inner_texts()]
+        clips = lambda: pg.locator(".tl-lanes .clip.anim").count()
+        until = lambda js: pg.wait_for_function(js, timeout=30000)
+        editing = lambda name: until(f"document.querySelector('.seq-tab.on')?.textContent.replace(/^\\d+/, '') === '{name}'")
+        until("document.querySelector('.code-monitor textarea')?.value.includes('class Two')")
+        assert tabs() == ["One", "Two"] and area.input_value() == code
+
+        # a tab, a line of the other scene's code, and Page Up: each edits that scene; the file stays as it is
+        pg.get_by_role("tab", name="Two").click()
+        editing("Two")
+        until("document.querySelector('.clip.step.pause')")
+        assert clips() == 1 and area.input_value() == code
+        pg.wait_for_timeout(500)
+        area.evaluate("(t) => { const i = t.value.indexOf('c = Circle'); t.focus(); t.setSelectionRange(i, i); t.click(); }")
+        editing("One")
+        assert pg.locator(".seq-tab.on").get_attribute("aria-selected") == "true"
+        pg.locator(".tl-header").click(position={"x": 700, "y": 8})
+        pg.keyboard.press("PageDown")
+        editing("Two")
+
+        # rename, add, move, delete; undo brings a scene back with the code above it
+        pg.get_by_role("tab", name="Two").dblclick()
+        pg.get_by_label("Scene name").fill("Wide")
+        pg.keyboard.press("Enter")
+        editing("Wide")
+        until("document.querySelector('.code-monitor textarea').value.includes('class Wide(Scene)')")
+        pg.get_by_role("button", name="Add scene").click()
+        editing("Scene3")
+        assert tabs() == ["One", "Wide", "Scene3"] and clips() == 0
+        pg.get_by_role("tab", name="Scene3").click(button="right")
+        pg.get_by_role("menuitem", name="Move left").click()
+        assert tabs() == ["One", "Scene3", "Wide"]
+        pg.get_by_role("tab", name="Wide").click(button="right")
+        pg.get_by_role("menuitem", name="Delete scene").click()
+        until("!document.querySelector('.code-monitor textarea').value.includes('class Wide')")
+        assert tabs() == ["One", "Scene3"] and "WIDTH = 3" in area.input_value()
+        pg.locator(".tl-header").click(position={"x": 700, "y": 8})
+        pg.keyboard.press("Control+z")
+        until("document.querySelector('.code-monitor textarea').value.includes('class Wide(Scene)')")
+        assert tabs() == ["One", "Scene3", "Wide"]
+        src = area.input_value()
+        assert src.index("class Scene3") < src.index("WIDTH = 3") < src.index("class Wide"), src
+
+        # an edit to another scene's code leaves the scene being edited
+        pg.get_by_role("tab", name="One").click()
+        editing("One")
+        pg.wait_for_timeout(600)
+        area.fill(area.input_value().replace("Square(WIDTH)", "Square(WIDTH, color=RED)"))
+        until("document.querySelector('.code-status').textContent.includes('In sync')")
+        editing("One")
+        pg.get_by_role("tab", name="Wide").click()
+        editing("Wide")
+        until("document.querySelector('.code-monitor textarea').value.includes('color=RED')")
+
+        pg.get_by_role("button", name="Export video").click()
+        dlg = pg.get_by_role("dialog", name="Export video")
+        assert dlg.get_by_label("What to export").input_value() == "all"
+        assert not pg.errors, pg.errors
+
+
+def manimgl(b):
+    """Code for ManimGL (3Blue1Brown's manim) pasted in the Code tab becomes Community code, scenes and a timeline."""
+    code = ("from manimlib import *\n\n\nclass Slope(InteractiveScene):\n    def construct(self):\n        # A square\n"
+            "        s = Square(side_length=2)\n        s.set_fill(BLUE, 0.5)\n        self.play(ShowCreation(s))\n"
+            "        self.play(self.camera.frame.animate.scale(0.5))\n\n\nclass End(Scene):\n    def construct(self):\n        self.play(FadeIn(Dot(), UP))\n")
+    with editor() as (url, home):
+        ctx, pg = page_in(b, url)
+        new_project(pg)
+        pg.locator(".toolbar button", has_text="Code").click()
+        area = pg.locator(".code-monitor textarea").first
+        pg.wait_for_timeout(800)
+        area.fill(code)
+        pg.wait_for_function("document.querySelector('.code-monitor textarea').value.includes('from manim import *')", timeout=30000)
+        src = area.input_value()
+        assert "self.play(Create(s))" in src and "# A square" in src and "ShowCreation" not in src and "class Slope(MovingCameraScene)" in src, src
+        assert pg.locator(".seq-tab").count() == 2
+        pg.wait_for_function("document.querySelectorAll('.tl-lanes .clip.anim:not(.estimated)').length === 2", timeout=60000)
+        assert pg.locator(".code-status").inner_text() == "In sync with the timeline", pg.locator(".code-status").inner_text()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

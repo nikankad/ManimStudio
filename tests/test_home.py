@@ -6,7 +6,7 @@ import urllib.request
 
 import pytest
 
-from mathengine import codegen, recent, runtime, samples
+from mathengine import codegen, project, recent, runtime, samples
 from mathengine.project import save_project
 
 
@@ -17,13 +17,14 @@ def _app_dir(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("sid", [s[0] for s in samples.SAMPLES])
 def test_samples_run_without_errors_or_warnings(sid):
-    doc = samples.sample(sid)
-    assert not codegen.generate(doc).diagnostics
-    end = runtime.run(doc, None, render=False).duration
-    for t in (end * 0.5, end):
-        r = runtime.run(doc, t, render=False)
-        assert r.error is None, r.error and r.error["trace"]
-        assert not r.diagnostics
+    video = samples.sample(sid)
+    for doc in [project.editing(video, d["scene"]["name"]) for d in project.scene_docs(video)] if "scenes" in video else [video]:
+        assert not codegen.generate(doc).diagnostics
+        end = runtime.run(doc, None, render=False).duration
+        for t in (end * 0.5, end):
+            r = runtime.run(doc, t, render=False)
+            assert r.error is None, r.error and r.error["trace"]
+            assert not r.diagnostics
 
 
 def test_sample_list_has_thumbnails_and_lengths():
@@ -160,3 +161,17 @@ def test_recovery_ids_cannot_leave_the_folder_and_old_copies_go(monkeypatch):
     kept = recovery.listing()
     assert len(kept) == recovery.LIMIT
     assert kept[0]["scene"] == str(recovery.LIMIT + 2)  # the newest survives
+
+
+def test_library_pictures_are_of_objects_in_the_catalog():
+    from mathengine import catalog
+
+    sheet = json.loads((project_root() / "frontend/src/assets/objects.json").read_text())
+    assert len(sheet["names"]) > 100
+    assert set(sheet["names"]) <= {e["name"] for e in catalog.build()["mobjects"]}
+
+
+def project_root():
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[1]

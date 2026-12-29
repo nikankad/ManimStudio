@@ -4,6 +4,7 @@ import {
   addMarker, clearRange, playRange, setRangePoint, commitTransform, copyClips, cutClips, deleteSelection, docKey, previewFresh, renderPreview, duplicateObjects, editPoints, fps, frameSnap, getState, isOwnRecovery, loadDoc, selectedObjectIds,
   pasteClips, projectEpoch, redo, sequenceEnd, setPlaying, setState, toast, toggleDisabled, undo, updateDoc, useStore,
 } from '../store';
+import { renameScene, sceneAt, sceneParts, stepScene } from '../scenes';
 import { noteTry } from './TryThis';
 import { zoomBy, zoomToFit } from './Timeline';
 import type { Job } from '../types';
@@ -111,11 +112,20 @@ export async function openPath(path: string) {
     if (lost?.length) setState({ restore: lost[0] });
     if (res.imported) {
       setState({ centerTab: 'code', dirty: true });
-      toast(`Opened ${res.imported.split(/[\\/]/).pop()} as a new project${res.notes?.length ? `. ${res.notes.length} statement${res.notes.length === 1 ? ' is' : 's are'} kept as code` : ''}`);
+      toast(importedMessage(res.imported.split(/[\\/]/).pop()!, res));
     }
   } catch (e) {
     toast(`Couldn’t open it: ${e instanceof Error ? e.message : e}`);
   }
+}
+
+/** What was made of a manim file: its scenes, and whether it was rewritten from ManimGL. */
+export function importedMessage(file: string, res: { scenes?: string[]; notes?: string[]; translated?: boolean }): string {
+  const n = res.scenes?.length ?? 1;
+  const what = `Opened ${file} as a new project${n > 1 ? ` with ${n} scenes` : ''}`;
+  const notes = res.notes ?? [];
+  if (res.translated) return `${what}. It was written for ManimGL (3Blue1Brown’s manim) and now uses Community manim${notes.length ? `. Check: ${notes[0]}${notes.length > 1 ? ` (and ${notes.length - 1} more)` : ''}` : ''}`;
+  return `${what}${notes.length ? `. ${notes.length} statement${notes.length === 1 ? ' is' : 's are'} kept as code` : ''}`;
 }
 
 export async function openProject() {
@@ -137,7 +147,7 @@ export async function openDropped(file: File) {
     if (!res.ok) return toast(`${file.name}: ${res.error}`);
     loadDoc(res.doc, null);
     setState({ centerTab: 'code', dirty: true });
-    return toast(`Opened ${file.name} as a new project`);
+    return toast(importedMessage(file.name, res));
   }
   toast(`Use Open… to choose ${file.name}: a browser doesn’t tell the page where a dropped file is`);
 }
@@ -421,7 +431,7 @@ function SettingsPanel() {
   const res = `${doc.config.pixel_width}x${doc.config.pixel_height}`;
   return (
     <Modal title="Scene settings">
-      <label className="param"><span className="pname">Class name</span><Field className="mono" value={doc.scene.name} onChange={(v) => /^[A-Za-z_]\w*$/.test(v) && set((d) => void (d.scene.name = v), 'name')} /></label>
+      <label className="param"><span className="pname">Class name</span><Field className="mono" value={doc.scene.name} onChange={(v) => { const wrong = renameScene(sceneAt(doc), v.trim()); if (wrong) toast(wrong); }} /></label>
       <label className="param">
         <span className="pname">Base class</span>
         <Field className="mono" value={doc.scene.base} list="me-bases" onChange={(v) => set((d) => void (d.scene.base = v), 'base')} />
@@ -460,6 +470,8 @@ function ExportPanel() {
   const doc = useStore((s) => s.doc);
   const path = useStore((s) => s.path);
   const [quality, setQuality] = useState('project');
+  const scenes = sceneParts(doc);
+  const [all, setAll] = useState(scenes.length > 1);
   const [output, setOutput] = useState(() => (path ? path.replace(PROJECT_EXT, '.mp4') : ''));
   const suggested = `${path ? path.split(/[\\/]/).pop()!.replace(PROJECT_EXT, '') : doc.scene.name || 'scene'}.mp4`;
   const [job, setJob] = useState<Job | null>(null);
@@ -473,7 +485,7 @@ function ExportPanel() {
       if (!out) return;
       setOutput(out);
     }
-    const j = await api.render(doc, quality, out);
+    const j = await api.render(doc, quality, out, all && scenes.length > 1);
     setJob(j);
     if (!j.id || j.state === 'error') return;
     noteTry('exported');
@@ -487,6 +499,15 @@ function ExportPanel() {
   const running = job && (job.state === 'running' || job.state === 'queued');
   return (
     <Modal title="Export video">
+      {scenes.length > 1 && (
+        <label className="param">
+          <span className="pname">What</span>
+          <select className="field" aria-label="What to export" value={all ? 'all' : 'one'} onChange={(e) => setAll(e.target.value === 'all')}>
+            <option value="all">The whole video: {scenes.length} scenes, one after another</option>
+            <option value="one">This scene: {doc.scene.name}</option>
+          </select>
+        </label>
+      )}
       <label className="param">
         <span className="pname">Quality</span>
         <select className="field" value={quality} onChange={(e) => setQuality(e.target.value)}>
@@ -637,6 +658,9 @@ export function useShortcuts() {
           e.preventDefault();
           search.focus();
         }
+      } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+        e.preventDefault();
+        stepScene(e.key === 'PageDown' ? 1 : -1);
       } else if (k === 'm') addMarker();
       else if (k === 's' && !mod) setState({ timelineSnap: !s.timelineSnap });
       else if (e.key === '=' || e.key === '+') zoomBy(1.4);

@@ -25,11 +25,11 @@ export interface ValueCheck {
 }
 
 /** What a line of the generated code comes from. */
-export type LineKind = 'object' | 'step' | 'anim' | 'header';
+export type LineKind = 'object' | 'step' | 'anim' | 'header' | 'scene'; // scene: another scene of the project, by name
 export type CodeSpan = [number, number, number, number];
 
 export type ImportResult =
-  | { ok: true; doc: SceneDoc; scenes: string[]; notes: string[] }
+  | { ok: true; doc: SceneDoc; scenes: string[]; notes: string[]; translated?: boolean } // translated: it was ManimGL code
   | { ok: false; error: string; line: number | null };
 
 export interface EquationCheck {
@@ -110,13 +110,13 @@ export const api = {
   code: (doc: SceneDoc) => post<{ code: string; linemap: Record<string, [LineKind, string]>; spans?: Record<string, CodeSpan[]> }>('/api/code', { doc }),
   importCode: (code: string, base: SceneDoc | null, scene?: string) => post<ImportResult>('/api/import_code', { code, base, scene }),
   exportCode: (doc: SceneDoc, path: string) => post<{ path: string }>('/api/export_code', { doc, path }),
-  render: (doc: SceneDoc, quality: string, output?: string) => post<Job>('/api/render', { doc, quality, output }),
+  render: (doc: SceneDoc, quality: string, output?: string, all = false) => post<Job>('/api/render', { doc, quality, output, all }), // all: every scene, as one video
   job: (id: string) => get<Job>(`/api/render/${id}`),
   reveal: (id: string, how: 'show' | 'open') => post<{ ok: boolean }>('/api/reveal', { id, how }),
   cancelJob: (id: string) => get<Job>(`/api/render/${id}/cancel`),
   mediaUrl: (id: string) => `/media/${id}.mp4?token=${encodeURIComponent(token)}`,
-  initialProject: () => get<{ doc: SceneDoc; path: string | null; home: boolean; missing?: string | null; error?: string | null; imported?: string; recovery?: Recovery[] }>('/api/project/initial'),
-  openProject: (path: string) => post<{ doc: SceneDoc; path: string | null; imported?: string; notes?: string[]; recovery?: Recovery[] }>('/api/project/open', { path }),
+  initialProject: () => get<{ doc: SceneDoc; path: string | null; home: boolean; missing?: string | null; error?: string | null; imported?: string; notes?: string[]; scenes?: string[]; translated?: boolean; recovery?: Recovery[] }>('/api/project/initial'),
+  openProject: (path: string) => post<{ doc: SceneDoc; path: string | null; imported?: string; notes?: string[]; scenes?: string[]; translated?: boolean; recovery?: Recovery[] }>('/api/project/open', { path }),
   saveProject: (path: string, doc: SceneDoc) => post<{ path: string }>('/api/project/save', { path, doc }),
   home: () => get<{ recent: RecentProject[]; recovery: Recovery[] }>('/api/home'),
   samples: () => get<{ samples: Sample[] }>('/api/samples'),

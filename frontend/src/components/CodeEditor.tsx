@@ -4,6 +4,7 @@ import { getState, projectEpoch, selectClips, selectObjects, setState, toast, up
 import type { SceneDoc } from '../types';
 import { findAnim, rootName } from '../timeline';
 import { importManimFile } from './Panels';
+import { switchScene } from '../scenes';
 import { codeKeys, highlight } from './CodeArea';
 import { keys } from '../keys';
 
@@ -82,6 +83,10 @@ export function CodeEditor() {
         Object.assign(d, res.doc);
       }, 'code-edit');
       applied.current = { doc: getState().doc, text: code };
+      if (res.translated) {
+        regenerate(); // the text here is still ManimGL: show what it became
+        toast('This was ManimGL code (3Blue1Brown’s manim): it now uses Community manim');
+      }
       setStatus({ kind: 'ok', message: 'Applied', notes: res.notes });
     } catch (e) {
       if (projectEpoch() !== opened || getState().doc !== base) return;
@@ -146,7 +151,15 @@ export function CodeEditor() {
     if (y < ta.scrollTop || end > ta.scrollTop + ta.clientHeight - lh) ta.scrollTop = Math.max(0, Math.min(y - lh * 2, end - ta.clientHeight + lh * 2));
   }, [selLines]);
 
-  // Clicking a line selects what it is (an object, a statement, an animation).
+  // Another scene chosen (its tab): bring its class to the top.
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta || !doc.scenes?.length || ta === document.activeElement) return;
+    const n = lines.findIndex((l) => new RegExp(`^class ${doc.scene.name}\\b`).test(l));
+    if (n >= 0) ta.scrollTop = n * lineHeight(ta);
+  }, [doc.scene.name, !text]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clicking a line selects what it is (an object, a statement, an animation; in another scene, that scene).
   const pickAtCaret = () => {
     const ta = taRef.current;
     if (!ta || edited || ta.selectionStart !== ta.selectionEnd) return;
@@ -161,7 +174,8 @@ export function CodeEditor() {
     if (hit) return void selectClips([hit[0]]);
     const ref = linemap[String(line)];
     if (!ref) return;
-    if (ref[0] === 'object') selectObjects([ref[1]]);
+    if (ref[0] === 'scene') switchScene(ref[1]);
+    else if (ref[0] === 'object') selectObjects([ref[1]]);
     else if (ref[0] === 'step' || ref[0] === 'anim') selectClips([ref[1]]);
   };
 
@@ -190,7 +204,7 @@ export function CodeEditor() {
     <div className="monitor code-monitor">
       <div className="monitor-title">
         <button className="ghost small tab-btn" onClick={() => setState({ centerTab: 'program' })} title="Back to the canvas">Program</button>
-        <span className="tab-btn on">Code: {doc.scene.name}.py</span>
+        <span className="tab-btn on">Code: {doc.scenes?.length ? `${doc.scenes.length + 1} scenes` : `${doc.scene.name}.py`}</span>
         <span className="spacer" />
         <span className={`code-status ${runFailed ? 'error' : status.kind}`} title={runFailed ? error!.message : status.message}>
           {status.kind === 'pending' ? 'Reading…' : status.kind === 'error' ? `⚠ ${status.message}` : runFailed ? `⚠ ${error!.message}` : edited ? 'Edited' : 'In sync with the timeline'}

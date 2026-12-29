@@ -2,7 +2,7 @@
 
     python scripts/sample_thumbnails.py [--out DIR] [--at SECONDS]
 
-Each thumbnail is the frame at 70% of the sample's length (or --at), 480 px wide.
+Each thumbnail is the frame at 70% of the sample's length (or --at; over all of its scenes), 480 px wide.
 """
 import argparse
 import base64
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mathengine import runtime, samples  # noqa: E402
+from mathengine import project, runtime, samples  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default=str(samples.THUMBS))
@@ -22,6 +22,13 @@ out.mkdir(parents=True, exist_ok=True)
 for info in samples.sample_list():
     doc = samples.sample(info["id"])
     t = opts.at if opts.at is not None else info["duration"] * 0.7
+    for scene in project.scene_docs(doc) if doc.get("scenes") else []:  # the scene playing then
+        d = project.editing(doc, scene["scene"]["name"])
+        length = runtime.run(d, None, render=False).duration
+        if t < length:
+            doc = d
+            break
+        t -= length
     r = runtime.run(doc, t, render=True, preview_width=opts.width)
     if r.error:
         sys.exit(f"{info['id']}: {r.error['message']}\n{r.error['trace']}")

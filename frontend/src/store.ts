@@ -153,7 +153,7 @@ export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<Ap
   } else if (state.time !== prev.time || state.previewDoc !== prev.previewDoc) {
     requestFrame();
   }
-  if (state.doc.header !== prev.doc.header) void loadCatalog();
+  if (state.doc !== prev.doc && moduleCode(state.doc) !== moduleCode(prev.doc)) void loadCatalog();
   if (!applyingPrefs) for (const k of SWITCHES) if (state[k] !== prev[k]) setPref('ui.' + k, state[k] ? '1' : '0');
   if (state.doc !== prev.doc || state.dirty !== prev.dirty || state.path !== prev.path || state.hasProject !== prev.hasProject) syncRecovery();
   listeners.forEach((l) => l());
@@ -180,21 +180,51 @@ export function updateDoc(fn: (d: SceneDoc) => void, coalesce?: string) {
   const now = Date.now();
   const merge = coalesce && lastCoalesce?.key === coalesce && now - lastCoalesce.at < 1200;
   lastCoalesce = coalesce ? { key: coalesce, at: now } : null;
-  setState((s) => ({ doc: next, dirty: true, past: merge ? s.past : [...s.past.slice(-199), s.doc], future: [] }));
+  setState((s) => ({ ...otherScene(next), doc: next, dirty: true, past: merge ? s.past : [...s.past.slice(-199), s.doc], future: [] }));
 }
 
 export function undo() {
   const { past, doc, future } = state;
   if (!past.length) return;
   lastCoalesce = null;
-  setState({ doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future], dirty: true });
+  setState({ ...otherScene(past[past.length - 1]), doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future], dirty: true });
 }
 
 export function redo() {
   const { past, doc, future } = state;
   if (!future.length) return;
   lastCoalesce = null;
-  setState({ doc: future[0], future: future.slice(1), past: [...past, doc], dirty: true });
+  setState({ ...otherScene(future[0]), doc: future[0], future: future.slice(1), past: [...past, doc], dirty: true });
+}
+
+// Where the playhead was in each scene, to come back to it.
+let playheads = new Map<string, number>();
+
+/** What to reset when `next` edits another scene than now (its picture, times and selection are of this one). */
+function otherScene(next: SceneDoc): Partial<AppState> {
+  const now = state.doc;
+  const at = (d: SceneDoc) => (d.scenes?.length ? (d.scene_at ?? d.scenes.length) : 0);
+  // the same scene: by name, or renamed in its place
+  if (next.scene.name === now.scene.name || (at(next) === at(now) && (next.scenes?.length ?? 0) === (now.scenes?.length ?? 0)
+    && !next.scenes?.some((s) => s.scene.name === now.scene.name))) return {};
+  playheads.set(now.scene.name, state.time);
+  epoch++; // frames, timings and renders still on their way are of the other scene
+  return { selection: null, time: playheads.get(next.scene.name) ?? 0, timeline: null, frame: null, frameAt: null, frameFailed: null, previewDoc: null,
+    video: null, showVideo: false, playing: false, playingRange: false, range: { in: null, out: null } };
+}
+
+/** Show another scene of the project (the same document, arranged to edit that one): not an edit. */
+export function showScene(next: SceneDoc) {
+  lastCoalesce = null;
+  setState({ ...otherScene(next), doc: next });
+}
+
+/** The project's own module-level code: its header, and what is written between its scenes (project.module_code). */
+export function moduleCode(doc: SceneDoc): string {
+  if (!doc.scenes?.length) return doc.header;
+  const parts = [...doc.scenes.map((s) => s.scene)];
+  parts.splice(doc.scene_at ?? parts.length, 0, doc.scene);
+  return [doc.header.trimEnd(), ...parts.map((s) => (s.above ?? '').replace(/^\n+|\n+$/g, ''))].filter((x) => x.trim()).join('\n\n');
 }
 
 /** Open a document as the current project. `recoverId` is a copy of unsaved work being restored: it stays unsaved. */
@@ -208,6 +238,8 @@ export function loadDoc(doc: SceneDoc, path: string | null, recoverId?: string) 
     recoveryTouched = true;
   }
   epoch++; // answers still on their way for the project open before are dropped
+  opened++;
+  playheads = new Map();
   setState({ range: { in: null, out: null }, playingRange: false, video: null, showVideo: false,  doc, path, dirty: !!recoverId, past: [], future: [], selection: null, time: 0, timeline: null, frame: null, frameAt: null, frameFailed: null, home: false, hasProject: true });
 }
 
@@ -262,10 +294,12 @@ export function toast(msg: string) {
 
 // ---------------------------------------------------------------- backend sync
 
-// Each opened project is a new epoch: a frame, timeline or render asked for an earlier one never shows in this one.
+// Each opened project, and each scene shown, is a new epoch: a frame, timeline or render asked for an earlier one never
+// shows in this one.
 let epoch = 0;
+let opened = 0;
 /** Identifies an opened project even if its path or document later changes. */
-export const projectEpoch = () => epoch;
+export const projectEpoch = () => opened;
 let frameBusy = false;
 let frameWanted = false;
 export let previewWidth = 960;
@@ -359,7 +393,7 @@ async function runTimeline() {
 
 let catalogHeader: string | null = null;
 export async function loadCatalog() {
-  const header = state.doc.header;
+  const header = moduleCode(state.doc);
   if (catalogHeader === header) return;
   catalogHeader = header;
   try {
@@ -387,7 +421,7 @@ export function ensureSignature(expr: string) {
   if (expr && !state.signatures[expr] && !sigPending.has(expr)) {
     sigPending.add(expr);
     api
-      .signature(expr, state.doc.header, objectClasses(state.doc))
+      .signature(expr, moduleCode(state.doc), objectClasses(state.doc))
       .then((res) => setState((s) => ({ signatures: { ...s.signatures, [expr]: res } })))
       .catch(() => undefined)
       .finally(() => sigPending.delete(expr));

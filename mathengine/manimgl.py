@@ -102,7 +102,7 @@ _KWARGS: dict[str, dict[str, str | None]] = {
     "TracingTail": {"time_traced": "dissipating_time"}, "TransformMatchingTex": {"matched_keys": None, "matched_pairs": None, "key_map": None},
     "TransformMatchingStrings": {"matched_keys": None, "matched_pairs": None, "key_map": None},
     "TransformMatchingShapes": {"matched_pairs": None}, "ParametricSurface": {"uv_func": "func"},
-    "Rotating": {"radians": "angle"}, "Write": {"stroke_color": None}, "Circumscribe": {}, "VFadeInThenOut": {},
+    "Rotating": {"radians": "angle"}, "Torus": {"r1": "major_radius", "r2": "minor_radius"}, "Write": {"stroke_color": None}, "Circumscribe": {}, "VFadeInThenOut": {},
     "SurroundingRectangle": {"fill_border_width": None}, "Sphere": {}, "Integer": {"edge_to_fix": None}, "DecimalNumber": {"edge_to_fix": None},
 }
 _KW_GONE = {"shading", "gloss", "shadow", "depth_test", "flat_stroke", "stroke_behind", "fill_border_width", "anti_alias_width",
@@ -132,7 +132,7 @@ _METHOD_KW: dict[str, dict[str, str | None]] = {
     "set_points_smoothly": {"approx": None, "true_smooth": None}, "get_graph": {"bind": None}, "save_state": {"use_deepcopy": None},
     "copy": {"deep": None}, "scale": {"min_scale_factor": None}, "become": {"match_updaters": None}, "wait": {"note": None, "ignore_presenter_mode": None},
     "add_coordinate_labels": {"font_size": None, "excluding": None}, "add_updater_": {}, "get_riemann_rectangles": {"colors": "color", "negative_color": None},
-    "arrange": {}, "add_sound": {}, "get_tex": {},
+    "arrange": {}, "add_sound": {}, "get_tex": {}, "get_graph_label": {"x": "x_val"},
 }
 _SIZE = {"get_width": "width", "get_height": "height", "get_depth": "depth"}
 
@@ -166,29 +166,34 @@ def tex_parts(mobject, tex):
         return points / max(glyph.width, glyph.height, 1e-6)
 
     if isinstance(mobject, Text):
-        sample = Text(tex, font=mobject.font, slant=mobject.slant, weight=mobject.weight)
+        samples = [Text(tex, font=mobject.font, slant=mobject.slant, weight=mobject.weight)]
     else:
-        sample = type(mobject)(tex) if isinstance(mobject, MathTex) else MathTex(tex)
-    wanted = [outline(g) for g in sample.family_members_with_points()]
+        make = type(mobject) if isinstance(mobject, MathTex) else MathTex
+        samples = [make(tex)]
+        if make is MathTex:  # exponents and indices are drawn with their own, wider shapes
+            samples.append(make("{}^{" + tex + "}"))
     glyphs = mobject.family_members_with_points()
     outlines = [outline(g) for g in glyphs]
+    wanted = [[outline(g) for g in sample.family_members_with_points()] for sample in samples]
     i = 0
-    while wanted and i + len(wanted) <= len(glyphs):
-        if all(a.shape == b.shape and np.abs(a - b).max() < 0.05 for a, b in zip(outlines[i:], wanted)):
-            found.append(VGroup(*glyphs[i:i + len(wanted)]))
-            i += len(wanted)
-        else:
-            i += 1
+    while i < len(glyphs):
+        size = next((len(w) for w in wanted if w and i + len(w) <= len(glyphs)
+                     and all(a.shape == b.shape and np.abs(a - b).max() < 0.05 for a, b in zip(outlines[i:], w))), 0)
+        if size:
+            found.append(VGroup(*glyphs[i:i + size]))
+        i += size or 1
     return VGroup(*found)
 ''',
     "changeable_number": '''
-def changeable_number(mobject, value, index=0, **config):
+def changeable_number(mobject, value, index=0, replace_all=False, **config):
     """Turn a number written in an equation into a DecimalNumber (in the same place), whose value can change."""
     text = str(value)
+    if replace_all:
+        return VGroup(*[changeable_number(mobject, value, **config) for _ in tex_parts(mobject, text)])
     part = tex_parts(mobject, text)[index]
     config = {"num_decimal_places": len(text.partition(".")[2]), **config}
-    number = DecimalNumber(float(text), **config).match_height(part).move_to(part).match_style(part)
-    glyphs = set(part.family_members_with_points())
+    glyphs = part.family_members_with_points()
+    number = DecimalNumber(float(text), **config).match_height(part).move_to(part).match_style(glyphs[0])
     for parent in mobject.get_family():
         parent.submobjects = [m for m in parent.submobjects if m not in glyphs]
     mobject.add(number)
@@ -300,7 +305,8 @@ class _Class:
 
 class _Translator:
     def __init__(self, code: str):
-        self.code = code.expandtabs(4) if "\t" in code else code
+        code = code.expandtabs(4) if "\t" in code else code
+        self.code = code.replace("\\mathds", "\\mathbb")  # (Community Edition's LaTeX template has no dsfont)
         self.raw = self.code.encode("utf-8")
         self.tree = ast.parse(self.code)
         self.starts = [0]
@@ -961,6 +967,37 @@ class _Translator:
             return self.method(f, node)
         return None
 
+    def _splat_renames(self, value: ast.AST) -> dict[str, str | None]:
+        """``kw = dict(t2c=…)`` used as ``Tex(…, **kw)``: the names its entries have to take for that class."""
+        if not (isinstance(self.stmt, ast.Assign) and self.stmt.value is value and isinstance(self.stmt.targets[0], ast.Name)):
+            return {}
+        name, out = self.stmt.targets[0].id, {}
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id not in self.defined \
+                    and any(k.arg is None and isinstance(k.value, ast.Name) and k.value.id == name for k in n.keywords):
+                out.update(_KWARGS.get(n.func.id, {}))
+        return out
+
+    def x_Dict(self, node: ast.Dict) -> str | None:
+        for key in node.keys:
+            new = self._splat_renames(node).get(key.value) if isinstance(key, ast.Constant) else None
+            if new:
+                self.made[id(key)] = repr(new)
+        return None
+
+    def c_dict(self, node, args, kw):
+        renames = self._splat_renames(node)
+        return ("dict", *self.args_text(node, renames)[:2]) if renames else None
+
+    def c_always_redraw(self, node, args, kw):  # always_redraw(Brace, square, UP)
+        if len(node.args) + len(node.keywords) < 2:
+            return None
+        call = ast.copy_location(ast.Call(func=node.args[0], args=node.args[1:], keywords=node.keywords), node)
+        make = self.constructor(node.args[0].id, call) if isinstance(node.args[0], ast.Name) and node.args[0].id not in self.defined else None
+        if make is None or make.startswith("always_redraw"):
+            make = f"{args[0]}({', '.join(args[1:] + [f'{k}={v}' if k else f'**{v}' for k, v in kw])})"
+        return f"always_redraw(lambda: {make})"
+
     def args_text(self, node: ast.Call, renames: dict[str, str | None]) -> tuple[list[str], list[tuple[str | None, str]], bool]:
         """(positional arguments, keyword arguments, whether any keyword was renamed or left out)."""
         kw: list[tuple[str | None, str]] = []
@@ -1280,7 +1317,7 @@ class _Translator:
             return f"tangent_line({self.t(f.value)}, {', '.join(args + [f'{k}={v}' for k, v in kw])})"
         if name == "make_number_changeable" and args:
             self.helpers.add("changeable_number")
-            return f"changeable_number({self.t(f.value)}, {', '.join(args + [f'{k}={v}' for k, v in kw if k != 'replace_all'])})"
+            return f"changeable_number({self.t(f.value)}, {', '.join(args + [f'{k}={v}' for k, v in kw])})"
         if name in ("get_parts_by_tex", "get_parts_by_text", "get_part_by_text", "select_parts", "select_part", "get_part_by_tex") and args:
             self.helpers.add("tex_parts")
             one = name in ("get_part_by_text", "select_part", "get_part_by_tex")

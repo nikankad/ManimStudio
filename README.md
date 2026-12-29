@@ -18,9 +18,13 @@ the `manim` CLI.
 - **Timeline**: `construct()` as a timeline. Each statement (`self.play`, `self.wait`, `self.add`, code) runs
   after the one before it; the animations of a `self.play` stack on tracks below it. Drag, trim `run_time`,
   ripple delete, snap, multi-select.
-- **Code**: the scene as editable manim code, in sync both ways. Paste or open a whole manim file and its
-  scene becomes the project; anything it can't model is kept as a code step.
-- **Library**: drag any manim class onto the canvas or a track.
+- **Scenes**: a project is a whole video. Every scene of a manim file is a tab above the timeline: add, rename,
+  reorder, duplicate; export them as one video or one at a time.
+- **Code**: the project as editable manim code, in sync both ways. Paste or open a whole manim file and its
+  scenes become the project; anything it can't model is kept as a code step.
+- **3Blue1Brown's code**: files written for ManimGL (his version of manim) are rewritten for the Community Edition
+  when opened or pasted. What only exists in his private files (the Pi creatures…) becomes a labelled placeholder.
+- **Library**: drag any manim class onto the canvas or a track; each is pictured as manim draws it.
 - **Inspector**: a control for every parameter, chosen from its manim signature (pickers, sliders, lists,
   grids), with a `{}` toggle to type raw Python.
 - **Visual construction**: drawing tools, connected geometry (intersections, perpendiculars, labels, angle
@@ -64,13 +68,13 @@ manim-studio                                # open the editor
 manim-studio examples/sine_tracker.manimstudio
 manim-studio --browser                      # use your browser instead of a native window
 manim-studio scene.py                       # open a manim file as a timeline
-manim-studio render scene.manimstudio -q 1080p -o scene.mp4   # headless render
+manim-studio render video.manimstudio -q 1080p -o video.mp4   # headless render: every scene, joined (-s Name: one)
 manim-studio code scene.manimstudio > scene.py                # export plain manim code
-manim-studio import scene.py -s MyScene -o scene.manimstudio  # convert a file to a project
+manim-studio import scene.py -o scene.manimstudio             # convert a file to a project
 ```
 
 Shortcuts: Space play · J/K/L · ←/→ frame · M marker · S snap · Del / ⇧Del ripple delete · ⌘Z/⇧⌘Z ·
-⌘S · ⌘D duplicate · 1–7 drawing tools · ? or F1 help.
+⌘S · ⌘D duplicate · PgUp/PgDn scene · 1–7 drawing tools · ? or F1 help.
 
 ## How it works
 
@@ -79,6 +83,7 @@ frontend/ (React)  ──HTTP (127.0.0.1 + session token)──▶  mathengine/s
                                                             ├─ catalog.py    introspects manim → palette & forms
                                                             ├─ codegen.py    document → manim Python
                                                             ├─ importer.py   manim Python → document
+                                                            ├─ manimgl.py    ManimGL Python → Community Python
                                                             ├─ timeline.py   the timeline's statements
                                                             ├─ construct.py  linked objects, equation terms
                                                             ├─ mathexpr.py   math expressions → Python
@@ -87,7 +92,7 @@ frontend/ (React)  ──HTTP (127.0.0.1 + session token)──▶  mathengine/s
                                                             └─ render.py     `manim render` for video
 ```
 
-A project (`.manimstudio`) is JSON: objects plus the list of `construct()` statements. Every argument is
+A project (`.manimstudio`) is JSON: for each scene, its objects and the list of `construct()` statements. Every argument is
 stored as Python source, so anything manim accepts is representable. Each statement compiles to exactly one
 manim statement, and the importer reads code back with `ast`, so code → project → code is stable and an
 imported scene runs exactly like the original. Connections between objects compile to plain manim code via a
@@ -102,6 +107,6 @@ manim-studio --serve --port 8765            # server only
 uv pip install -e '.[dev]' && pytest        # tests render real frames; LaTeX tests skip without LaTeX
 ```
 
-`scripts/verify_controls.py` checks every parameter control against manim (rerun after upgrading manim);
-`scripts/ui_smoke.py` drives the editor in Chromium via Playwright. Design notes:
+`scripts/object_pictures.py` redraws the library's pictures (needs LaTeX), `scripts/verify_controls.py` checks every parameter control against manim (rerun after upgrading manim);
+`scripts/ui_workflow.py` and `scripts/ui_smoke.py` drive the editor in Chromium via Playwright. Design notes:
 [`docs/research/math-object-creation.md`](docs/research/math-object-creation.md).

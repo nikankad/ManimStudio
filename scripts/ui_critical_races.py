@@ -115,7 +115,7 @@ def save_after_new_project(browser):
         page.keyboard.type('Replacement')
         page.get_by_role('dialog', name='New project').get_by_role('button', name='Create', exact=True).click()
         page.get_by_role('button', name='Don’t save', exact=True).click()
-        expect(page.locator('.seq-tab')).to_have_text('Replacement.construct()')
+        expect(page.locator('.seq-tab.on')).to_have_text('Replacement')
         add(page, 'Square')
         held[0][0].fulfill(response=held[0][1])
         page.wait_for_timeout(500)
@@ -165,13 +165,13 @@ def pending_import(browser, switch_project):
             page.get_by_role('button', name='New', exact=True).click()
             page.keyboard.type('Replacement')
             page.get_by_role('dialog', name='New project').get_by_role('button', name='Create', exact=True).click()
-            expect(page.locator('.seq-tab')).to_have_text('Replacement.construct()')
+            expect(page.locator('.seq-tab.on')).to_have_text('Replacement')
         else:
             add(page, 'Square')
         held[0][0].fulfill(response=held[0][1])
         page.wait_for_timeout(700)
         if switch_project:
-            expect(page.locator('.seq-tab')).to_have_text('Replacement.construct()')
+            expect(page.locator('.seq-tab.on')).to_have_text('Replacement')
             assert not page.title().startswith('•'), 'the new empty project must stay clean'
         else:
             page.get_by_role('button', name='</> Code', exact=True).click()
@@ -185,7 +185,7 @@ if __name__ == '__main__':
     wanted = sys.argv[1:]
     failed = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
+        browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM') or None, headless=True, args=['--no-sandbox'])
         for scenario in [save_during_edit, queued_saves, save_after_new_project, import_after_new_project, import_after_timeline_edit]:
             if wanted and scenario.__name__ not in wanted:
                 continue

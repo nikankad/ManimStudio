@@ -199,12 +199,33 @@ export interface DefInfo {
   at?: number;
 }
 
+/** A scene class. members: its other code, before and after construct(); above: the file's code between the scene before it and it. */
+export interface SceneInfo {
+  name: string;
+  base: string;
+  members?: string;
+  members_after?: string;
+  decorators?: string;
+  above?: string;
+}
+
+/** What each scene of a project has of its own (project.SCENE_KEYS). */
+export interface ScenePart {
+  scene: SceneInfo;
+  objects: SceneObject[];
+  timeline: Step[];
+  markers?: Marker[];
+}
+
+/** A project: the scene being edited (scene, objects, timeline, markers), the video's other scenes, and what they share. */
 export interface SceneDoc {
   version: number;
-  scene: { name: string; base: string; members?: string; members_after?: string; decorators?: string }; // members: other code of the class
+  scene: SceneInfo;
+  scenes?: ScenePart[]; // the other scenes, in order (none: the project is one scene)
+  scene_at?: number; // how many of them come before the one being edited
   config: { pixel_width: number; pixel_height: number; frame_rate: number; background_color: string };
   header: string;
-  footer?: string; // module code after the scene class
+  footer?: string; // module code after the (last) scene class
   top_written?: Written; // the top of the file (imports, config, header) as the imported code had it
   objects: SceneObject[];
   timeline: Step[];

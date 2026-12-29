@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   addAnimation, addMarker, addObject, deleteMarker, selectMarker, setMarker, workArea, addStep, newObjectPos, deleteSelection, docKey, docLayout, fps, frameSnap, getState, parseTimecode,
-  previewFresh, sceneCalls, wrapInBlock, selectClips, selectedObjectIds, setPlaying, setState, timecode, toast, toggleDisabled, updateDoc, useStore,
+  previewFresh, selectClips, setPlaying, setState, timecode, toast, toggleDisabled, updateDoc, useStore,
 } from '../store';
 import {
   canTrimStep, EPS, findAnim, findStep, landing, layout, markerTime, moveAnims, moveSteps, retime,
@@ -10,6 +10,8 @@ import {
 } from '../timeline';
 import type { Anim, Marker, RunResult, SceneDoc, Step } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
+import { AddStep } from './AddStep';
+import { SceneTabs } from './SceneTabs';
 import { rampPath, ratePath } from './rates';
 import { clipRoles, type ClipRole } from '../clipRole';
 import { keys } from '../keys';
@@ -690,13 +692,10 @@ export function Timeline() {
     setMenu({ x: e.clientX, y: e.clientY, id });
   };
 
-  const calls = catalog ? sceneCalls(doc) : [];
-  const objNames = () => selectedObjectIds().map((id) => doc.objects.find((o) => o.id === id)?.name ?? '').filter(Boolean);
-
   return (
     <div className="timeline" data-tour="timeline" onWheel={onWheel}>
+      <SceneTabs />
       <div className="tl-header">
-        <div className="seq-tab" title="The timeline is this scene's construct(): each statement runs when the one before it ends">{doc.scene.name}.construct()</div>
         <TimecodeInput value={time} onChange={(t) => setState({ time: t, showVideo: false })} />
         <div className="tl-tools">
           <button className={`tool ${snapOn ? 'on' : ''}`} title="Snap in timeline (S)" onClick={() => setState({ timelineSnap: !snapOn })}>
@@ -711,20 +710,8 @@ export function Timeline() {
             <svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1h10v8l-5 4-5-4z" fill="currentColor" /></svg>
           </button>
           <span className="sep" />
-          <button className="ghost small" onClick={() => addStep('wait')} title="self.wait(1) at the playhead: a pause">+ Wait</button>
-          <button className="ghost small" onClick={() => addStep('code')} title="Any manim code at the playhead">+ Code</button>
-          <button className="ghost small" onClick={() => addStep('add', { targets: objNames() })} title="self.add(...) at the playhead: objects appear without an animation">+ Add</button>
-          <button className="ghost small" onClick={() => addStep('remove', { targets: objNames() })} title="self.remove(...) at the playhead: objects disappear without an animation">+ Remove</button>
-          <button className="ghost small" onClick={() => addStep('apply', { target: objNames()[0] })} title="Call methods on an object at the playhead (obj.next_to(…), .set_color(…)…): it changes at once, without an animation">+ Change</button>
-          <button className="ghost small" onClick={() => { const sel = getState().selection; wrapInBlock(sel?.kind === 'clips' ? sel.ids : []); }} title="Repeat the selected clips in a loop (for i in range(2)), or add an empty block at the playhead. Its header can be any for, while, if, with…">+ Repeat</button>
-          <button className="ghost small" onClick={() => addStep('assign')} title="Set a value at the playhead (k = 2, total += 1): a variable later steps can use">+ Value</button>
-          <button className="ghost small" onClick={() => addStep('uncouple', { targets: objNames() })} title="Uncouple objects at the playhead: they stay where they are and can be animated freely">+ Uncouple</button>
-          <button className="ghost small" onClick={() => addStep('couple', { targets: objNames() })} title="Couple objects again at the playhead (give it a duration to glide back into place)">+ Couple</button>
-          <select className="inline scene-call" value="" title="Call another method of the scene at the playhead: sections, sounds, subcaptions, the camera (ThreeDScene)…"
-            onChange={(e) => e.target.value && addStep('call', { method: e.target.value })}>
-            <option value="">+ self.…</option>
-            {calls.map((m) => <option key={m} value={m}>self.{m}(…)</option>)}
-          </select>
+          <button className="ghost small" onClick={() => addStep('wait')} title="A pause at the playhead: self.wait(1)">+ Wait</button>
+          <AddStep />
         </div>
         <div className="spacer" />
         <span className="muted small mono">{timecode(end)}</span>
