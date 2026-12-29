@@ -22,6 +22,11 @@ Format history (each upgrade is explicit and lossless):
   step they are created after, as in the code; none: at the top of construct()) and ``comment`` (comment
   lines above them in the code), steps may carry ``comment``, and ``scene`` may carry ``members`` and
   ``members_after`` (other code of the scene class, before and after construct()).
+* 5: a project is a whole video: every scene of the manim file, in order. The document itself is the scene being
+  edited (``scene``, ``objects``, ``timeline``, ``markers``); ``scenes`` holds the others, each with those same
+  four, and ``scene_at`` says how many of them come before it. ``scene`` may carry ``above``: the file's text between
+  the scene before it and its class. The rest (``config``, ``header``, ``defs``, ``constructions``…) is the file's,
+  shared by all scenes. A project with one scene has none of this and is still saved as version 4.
 """
 
 from __future__ import annotations
@@ -32,16 +37,60 @@ from pathlib import Path
 
 from . import timeline
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
+SCENE_KEYS = ("scene", "objects", "timeline", "markers")  # what each scene of a project has of its own
 
 
 def _id(prefix: str) -> str:
     return prefix + uuid.uuid4().hex[:7]
 
 
+def scene_docs(doc: dict) -> list[dict]:
+    """Every scene of the project in order, each as a document of its own (with what the project shares)."""
+    others = [s for s in doc.get("scenes") or [] if isinstance(s, dict)]
+    if not others:
+        return [doc]
+    shared = {k: v for k, v in doc.items() if k not in (*SCENE_KEYS, "scenes", "scene_at")}
+    out = [{**shared, "scene": s.get("scene") or {}, **{k: s.get(k) or [] for k in SCENE_KEYS[1:]}} for s in others]
+    out.insert(scene_at(doc), {**shared, **{k: doc[k] for k in SCENE_KEYS if k in doc}})
+    return out
+
+
+def scene_at(doc: dict) -> int:
+    """The place of the scene being edited among the project's scenes."""
+    n = len(doc.get("scenes") or [])
+    at = doc.get("scene_at")
+    return min(max(at, 0), n) if isinstance(at, int) else n
+
+
+def with_scenes(shared: dict, scenes: list[dict], at: int) -> dict:
+    """The document of a project with these ``scenes`` (each with its ``SCENE_KEYS``), editing the one at ``at``."""
+    doc = {k: v for k, v in shared.items() if k not in (*SCENE_KEYS, "scenes", "scene_at")}
+    doc.update({k: scenes[at][k] for k in SCENE_KEYS if k in scenes[at]})
+    if len(scenes) > 1:
+        doc["scenes"] = [{k: s[k] for k in SCENE_KEYS if k in s} for i, s in enumerate(scenes) if i != at]
+        doc["scene_at"] = at
+    return doc
+
+
+def editing(doc: dict, name: str) -> dict:
+    """The same project, editing the scene called ``name``."""
+    docs = scene_docs(doc)
+    at = next((i for i, d in enumerate(docs) if d["scene"].get("name") == name), None)
+    if at is None:
+        raise ProjectError(f"There is no scene called {name} in this project.")
+    return with_scenes(doc, docs, at)
+
+
+def module_code(doc: dict) -> str:
+    """The project's own module-level code: its header, and what is written between its scenes."""
+    between = [((d.get("scene") or {}).get("above") or "").strip("\n") for d in scene_docs(doc)]
+    return "\n\n".join(x for x in [(doc.get("header") or "").rstrip(), *between] if x.strip())
+
+
 def new_project() -> dict:
     return {
-        "version": FORMAT_VERSION,
+        "version": 4,
         "scene": {"name": "MainScene", "base": "Scene"},
         "config": {"pixel_width": 1920, "pixel_height": 1080, "frame_rate": 60, "background_color": "#000000"},
         "header": "",
@@ -103,6 +152,7 @@ def upgrade(doc: dict) -> dict:
         doc = upgrade_v2(doc)
     if doc.get("version", 1) < 4:
         doc = upgrade_v3(doc)
+    doc = {**doc, "version": FORMAT_VERSION if doc.get("scenes") else 4}
     base = new_project()
     base.update(doc)
     base["config"] = {**new_project()["config"], **(doc.get("config") if isinstance(doc.get("config"), dict) else {})}
@@ -115,10 +165,16 @@ def upgrade(doc: dict) -> dict:
         base["scene"] = new_project()["scene"]
     if not isinstance(base.get("header"), str):
         base["header"] = ""
+    if not isinstance(base.get("scenes"), list):
+        base.pop("scenes", None)
+    elif base["scenes"]:
+        base["scenes"] = [{**s, **{k: s[k] if isinstance(s.get(k), list) else [] for k in SCENE_KEYS[1:]}}
+                          for s in base["scenes"] if isinstance(s, dict) and isinstance(s.get("scene"), dict)]
     return base
 
 
 def save_project(path: str | Path, doc: dict) -> None:
+    doc = {**doc, "version": FORMAT_VERSION if doc.get("scenes") else 4}
     p = Path(path).expanduser()
     tmp = p.with_suffix(p.suffix + ".tmp")
     try:

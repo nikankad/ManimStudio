@@ -11,7 +11,7 @@ def test_v2_project_upgrades(tmp_path):
     src = json.loads(open(__file__.replace("tests/test_project_and_starters.py", "examples/sine_tracker.manimstudio")).read())
     assert src["version"] == 2
     up = upgrade(json.loads(json.dumps(src)))
-    assert up["version"] == FORMAT_VERSION == 4
+    assert up["version"] == 4 and FORMAT_VERSION == 5
     assert up["constructions"] == [] and "clips" not in up and "tracks" not in up
     # Objects and Python sources are untouched; clips became the statements they compiled to.
     assert up["objects"] == src["objects"] and up["header"] == src["header"]

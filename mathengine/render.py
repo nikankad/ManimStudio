@@ -15,7 +15,10 @@ import subprocess
 import sys
 import threading
 import uuid
+from fractions import Fraction
 from pathlib import Path
+
+import numpy as np
 
 from . import codegen
 
@@ -120,6 +123,68 @@ def prune_cache(media: Path, max_age: float = CACHE_MAX_AGE, max_bytes: int = CA
     return gone
 
 
+def join_videos(parts: list[Path], dest: Path) -> None:
+    """The videos one after another, as one: the frames are copied as they are (each part has the same size, rate and
+    encoder settings). When any part has sound, the result has a sound track, silent where a part has none."""
+    import av
+
+    rate = 48000
+    with av.open(str(dest), "w", options={"movflags": "+faststart"}) as out:
+        with_sound = False
+        for p in parts:
+            with av.open(str(p)) as c:
+                with_sound = with_sound or bool(c.streams.audio)
+        with av.open(str(parts[0])) as c:
+            video = out.add_stream_from_template(c.streams.video[0])
+            fps = c.streams.video[0].average_rate or c.streams.video[0].guessed_rate
+        sound = out.add_stream("aac", rate=rate, layout="stereo") if with_sound else None
+        written = 0  # audio samples so far
+
+        def add_sound(samples) -> None:
+            nonlocal written
+            frame = av.AudioFrame.from_ndarray(samples, format="fltp", layout="stereo")
+            frame.sample_rate = rate
+            frame.pts = written
+            frame.time_base = Fraction(1, rate)
+            written += samples.shape[1]
+            out.mux(sound.encode(frame))
+
+        start = Fraction(0)  # of the part, in seconds
+        for p in parts:
+            with av.open(str(p)) as c:
+                stream = c.streams.video[0]
+                end = first = None
+                for packet in c.demux(stream):
+                    if packet.dts is None:
+                        continue
+                    base = packet.time_base
+                    if first is None:
+                        first = packet.pts * base
+                    end = max(end or start, start + packet.pts * base - first + (packet.duration * base if packet.duration else 1 / fps))
+                    shift = round((start - first) / base)
+                    packet.pts += shift
+                    packet.dts += shift
+                    packet.stream = video
+                    out.mux(packet)
+            if end is None:
+                continue
+            if sound is not None:
+                until = round(end * rate)
+                with av.open(str(p)) as c:
+                    if c.streams.audio:
+                        resample = av.AudioResampler(format="fltp", layout="stereo", rate=rate)
+                        for frame in [*c.decode(c.streams.audio[0]), None]:
+                            for piece in resample.resample(frame):
+                                samples = piece.to_ndarray()[:, : max(0, until - written)]
+                                if samples.shape[1]:
+                                    add_sound(np.ascontiguousarray(samples))
+                while written < until:
+                    add_sound(np.zeros((2, min(until - written, 1024)), dtype=np.float32))
+            start = end
+        if sound is not None:
+            out.mux(sound.encode(None))
+
+
 # Jobs for one project share a script and Manim's partial-movie cache. Hold the
 # project lock through rendering and copying the result, including cancellation.
 _project_locks: dict[Path, threading.Lock] = {}
@@ -127,7 +192,10 @@ _project_locks_lock = threading.Lock()
 
 
 class RenderJob:
-    def __init__(self, doc: dict, quality: str, output: str | None, project_key: str, plays: int = 1):
+    def __init__(self, doc: dict, quality: str, output: str | None, project_key: str, plays: int = 1,
+                 scenes: list[tuple[str, int]] | None = None):
+        """``plays``: how many animations the scene plays. ``scenes``: render these scenes of the project, each with its
+        number of animations, as one video (default: the scene being edited)."""
         self.id = uuid.uuid4().hex[:12]
         self.doc = doc
         self.quality = quality
@@ -140,7 +208,9 @@ class RenderJob:
         self._proc: subprocess.Popen | None = None
         self._process_lock = threading.Lock()
         self.workdir = cache_root() / "projects" / hashlib.sha1(project_key.encode()).hexdigest()[:12]
-        self.total_plays = max(1, plays)
+        self.scenes = scenes or [(doc.get("scene", {}).get("name") or "MainScene", plays)]
+        self.total_plays = max(1, sum(n for _, n in self.scenes))
+        self._done_plays = 0  # in the scenes rendered so far
         self._retried = False
 
     def to_json(self) -> dict:
@@ -177,7 +247,6 @@ class RenderJob:
             self.state = "running"
         try:
             self.workdir.mkdir(parents=True, exist_ok=True)
-            scene_name = self.doc.get("scene", {}).get("name") or "MainScene"
             script = self.workdir / "scene.py"
             if self.quality in QUALITIES:
                 w, h, fps = QUALITIES[self.quality]
@@ -196,49 +265,26 @@ class RenderJob:
             script.write_text(source, encoding="utf-8")
             out_name = "preview" if self.quality == "preview" else "render"
             media = self.workdir / "media"
-            # A video left by an earlier render of this project must not pass for this one's (a scene without
-            # self.play makes no video at all).
-            for old in media.glob(f"videos/**/{out_name}.mp4"):
-                old.unlink(missing_ok=True)
             purge_broken_partials(media)  # left by a render that was cancelled or killed
             prune_cache(media)
-            cmd = [
-                *manim_command(), "render", str(script), scene_name,
-                "--media_dir", str(media), "-o", out_name,
-                "-r", f"{w},{h}", "--fps", str(fps), "--progress_bar", "display",
-            ]
-            env = dict(os.environ, PYTHONWARNINGS="ignore", PYTHONUNBUFFERED="1", COLUMNS="200")
-            self.message = "Rendering…"
-            with self._process_lock:
-                if self.state == "cancelled":
+            parts: list[Path] = []
+            self._done_plays = 0
+            for i, (scene_name, plays) in enumerate(self.scenes):
+                name = out_name if len(self.scenes) == 1 else f"{out_name}-{i + 1}"
+                part = self._render_scene(script, media, scene_name, name, (int(w), int(h), fps))
+                if part is None:
                     return
-                self._proc = subprocess.Popen(
-                    cmd, cwd=self.workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                    **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
-                )
-            self._pump(self._proc)
-            code = self._proc.wait()
-            if self.state == "cancelled":
+                parts += [part] if part.name else []
+                self._done_plays += plays
+            if not parts:
+                self._fail("Nothing to play: the scene has no self.play or self.wait" if len(self.scenes) == 1
+                           else "Nothing to play: no scene has a self.play or self.wait")
                 return
-            if code != 0 and not self._retried and "Invalid data found" in self.log and purge_broken_partials(media):
-                self._retried = True  # a cached piece was damaged after all: it is gone now, so once more
-                self.log = ""
-                self.progress = 0.0
-                return self._run()
-            if code != 0:
-                with self._process_lock:
-                    if self.state != "cancelled":
-                        self.state = "error"
-                        self.message = _last_error(self.log) or f"manim exited with code {code}"
-                return
-            found = sorted(media.glob(f"videos/**/{out_name}.mp4"), key=lambda p: p.stat().st_mtime)
-            if not found:
-                with self._process_lock:
-                    if self.state != "cancelled":
-                        self.state = "error"
-                        self.message = ("Nothing to play: the scene has no self.play or self.wait" if "no play calls" in self.log
-                                        else "manim finished but no video was produced")
-                return
+            video = parts[0]
+            if len(parts) > 1:
+                self.message = "Joining the scenes…"
+                video = media / "videos" / f"{out_name}-joined.mp4"
+                join_videos(parts, video)
             # The assembled cache video is overwritten by the next render. Give
             # every job its own artifact so an older preview stays playable.
             with self._process_lock:
@@ -246,16 +292,61 @@ class RenderJob:
                     return
                 dest = Path(self.output).expanduser() if self.output else media / "videos" / "results" / f"{self.id}.mp4"
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(found[-1], dest)
+                shutil.copyfile(video, dest)
                 self.result = dest
                 self.progress = 1.0
                 self.state = "done"
                 self.message = f"Saved {self.result}"
         except Exception as exc:
-            with self._process_lock:
-                if self.state != "cancelled":
-                    self.state = "error"
-                    self.message = str(exc)
+            self._fail(str(exc))
+
+    def _fail(self, message: str) -> None:
+        with self._process_lock:
+            if self.state != "cancelled":
+                self.state = "error"
+                self.message = message
+
+    def _render_scene(self, script: Path, media: Path, scene_name: str, out_name: str, size: tuple[int, int, float]) -> Path | None:
+        """Render one scene of the script; the video, ``Path()`` when it plays nothing, or None (cancelled, or failed
+        with the reason in ``message``)."""
+        w, h, fps = size
+        where = f"{scene_name}: " if len(self.scenes) > 1 else ""
+        # A video left by an earlier render of this project must not pass for this one's (a scene without
+        # self.play makes no video at all).
+        for old in media.glob(f"videos/**/{out_name}.mp4"):
+            old.unlink(missing_ok=True)
+        cmd = [
+            *manim_command(), "render", str(script), scene_name,
+            "--media_dir", str(media), "-o", out_name,
+            "-r", f"{w},{h}", "--fps", str(fps), "--progress_bar", "display",
+        ]
+        env = dict(os.environ, PYTHONWARNINGS="ignore", PYTHONUNBUFFERED="1", COLUMNS="200")
+        self.message = "Rendering…"
+        self.log = ""
+        with self._process_lock:
+            if self.state == "cancelled":
+                return None
+            self._proc = subprocess.Popen(
+                cmd, cwd=self.workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
+            )
+        self._pump(self._proc)
+        code = self._proc.wait()
+        if self.state == "cancelled":
+            return None
+        if code != 0 and not self._retried and "Invalid data found" in self.log and purge_broken_partials(media):
+            self._retried = True  # a cached piece was damaged after all: it is gone now, so once more
+            return self._render_scene(script, media, scene_name, out_name, size)
+        if code != 0:
+            self._fail(where + (_last_error(self.log) or f"manim exited with code {code}"))
+            return None
+        found = sorted(media.glob(f"videos/**/{out_name}.mp4"), key=lambda p: p.stat().st_mtime)
+        if found:
+            return found[-1]
+        if "no play calls" in self.log:
+            return Path()
+        self._fail(where + "manim finished but no video was produced")
+        return None
 
     def _pump(self, proc: subprocess.Popen) -> None:
         anim_re = re.compile(rb"Animation (\d+)")
@@ -271,7 +362,7 @@ class RenderJob:
             anims = anim_re.findall(buf)
             pcts = pct_re.findall(buf)
             if anims:
-                idx = int(anims[-1])
+                idx = self._done_plays + int(anims[-1])
                 frac = int(pcts[-1]) / 100 if pcts else 0
                 self.progress = min(0.99, (idx + frac) / self.total_plays)
                 self.message = f"Animation {idx + 1}/{self.total_plays}"

@@ -16,6 +16,10 @@ Module-level code other than the scene (imports, helpers, custom Mobject classes
 footer: what comes after the scene class), the scene's decorators and other members are kept as written, and the comments above statements stay with them. So the
 code generated from the imported document runs exactly like the original.
 
+A file is a whole video: every scene class with a ``construct`` becomes a scene of the project, in order, with the code
+written between them kept above the one it precedes. Code written for ManimGL (3Blue1Brown's manim) is first
+rewritten for the Community Edition (manimgl.py).
+
 With ``base`` (the document the code was generated from), statements that are unchanged keep their document
 elements as they were: ids, constructions, equation terms, disabled animations and steps.
 """
@@ -33,7 +37,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import catalog, codegen, construct, defs, mathexpr, project, tex, timeline
+from . import catalog, codegen, construct, defs, manimgl, mathexpr, project, tex, timeline
 
 # Lines codegen writes itself; dropped from the header so they aren't written twice.
 _AUTO_IMPORTS = {"from manim import *", "import numpy as np", "import svgelements as se", construct.TERMS_IMPORT}
@@ -54,8 +58,9 @@ class CodeError(Exception):
 @dataclass
 class Imported:
     doc: dict
-    scenes: list[str]  # every Scene class in the file; ``doc`` is one of them
+    scenes: list[str]  # the project's scenes, in the file's order; ``doc`` edits one of them
     notes: list[str] = field(default_factory=list)  # what was kept as code, and why
+    translated: bool = False  # it was ManimGL code
 
 
 def _id(prefix: str) -> str:
@@ -89,6 +94,8 @@ def _has_construct(node: ast.ClassDef) -> bool:
 def scenes_in(src: str) -> list[str]:
     """Names of the Scene classes defined in ``src`` that have a ``construct``, in file order."""
     tree = _parse(src)
+    if manimgl.is_manimgl(src):
+        tree = _parse(manimgl.translate(src).code)
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
     scenes = _manim_scenes()
     return [n.name for n in classes.values() if _is_scene_class(n, scenes, classes) and _has_construct(n)]
@@ -1011,22 +1018,22 @@ def _def_statements(base: dict | None) -> set[str]:
     return out
 
 
-def _header(src: _Source, tree: ast.Module, scene: ast.ClassDef, config: dict,
+def _header(src: _Source, tree: ast.Module, scenes: list[ast.ClassDef], config: dict,
             def_statements: set[str] | None = None) -> tuple[str, str]:
-    """Module-level code other than the scene and what codegen writes itself, before and after the scene class
-    (code after it can use it, so it stays after it); reads ``config.x = …`` into ``config``. A statement one of
+    """Module-level code other than the scenes and what codegen writes itself, before the first and after the last scene
+    class (code after them can use them, so it stays after them); reads ``config.x = …`` into ``config``. A statement one of
     the definitions generates (``def_statements``) is that definition, kept as one."""
-    drop: set[int] = set()
+    first, last = scenes[0], scenes[-1]
+    drop: set[int] = set(range(_first_line(first), (last.end_lineno or last.lineno) + 1))
 
     def skip(node: ast.AST) -> None:
         drop.update(range(_first_line(node), (node.end_lineno or node.lineno) + 1))
 
     for node in tree.body:
-        if node is scene:
-            skip(node)
+        if _first_line(first) <= node.lineno <= (last.end_lineno or last.lineno):
             continue
         text = ast.unparse(node)
-        if def_statements and text in def_statements and node.end_lineno and node.end_lineno < _first_line(scene):
+        if def_statements and text in def_statements and node.end_lineno and node.end_lineno < _first_line(first):
             skip(node)
         elif text in _AUTO_IMPORTS:
             skip(node)
@@ -1041,7 +1048,7 @@ def _header(src: _Source, tree: ast.Module, scene: ast.ClassDef, config: dict,
             elif key in _CONFIG_NUMBERS and (v := _numeric(node.value)) is not None and v > 0:
                 config[key] = int(v)
                 skip(node)
-    split = _first_line(scene)
+    split = _first_line(first)
 
     def text(lines: list[str]) -> str:
         out = re.sub(r"\n{3,}", "\n\n\n", "\n".join(lines)).strip("\n")
@@ -1067,8 +1074,32 @@ def _members(src: _Source, scene: ast.ClassDef, construct_fn: ast.FunctionDef) -
     return "\n\n".join(before), "\n\n".join(after)
 
 
+def _scene_sources(code: str) -> dict[str, str]:
+    """The text of each scene class in ``code``, by name."""
+    lines = code.split("\n")
+    return {n.name: "\n".join(lines[_first_line(n) - 1:n.end_lineno]).rstrip() for n in ast.parse(code).body if isinstance(n, ast.ClassDef)}
+
+
+def _match_scenes(names: list[str], base: list[dict]) -> dict[str, dict]:
+    """Which scene of the project each scene in the code is: by name, or by place when the others all match."""
+    found = {b["scene"].get("name"): b for b in base}
+    out = {n: found[n] for n in names if n in found}
+    renamed = [n for n in names if n not in out]
+    lost = [b for b in base if b["scene"].get("name") not in out]
+    if len(renamed) == len(lost):
+        out.update(zip(renamed, lost))
+    return out
+
+
 def import_code(code: str, scene: str | None = None, base: dict | None = None) -> Imported:
-    """Read manim code into a document. ``scene``: which Scene class (default: the first with a construct)."""
+    """Read manim code into a document. ``scene``: which Scene class to edit (default: the one that was edited in
+    ``base``, or the first with a construct); the file's other scenes come along."""
+    notes: list[str] = []
+    translated = manimgl.is_manimgl(code)
+    if translated:
+        _parse(code)
+        out = manimgl.translate(code)
+        code, notes = out.code, list(out.notes)
     raw = code
     found = [h for h in _HELPERS if h.strip("\n") in code]
     for helper in found:
@@ -1080,16 +1111,73 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None) -
     if not scenes:
         raise CodeError("There is no Scene in this code: manim renders classes like `class MyScene(Scene):` with a "
                         "`def construct(self):` method.")
-    node = next((n for n in scenes if n.name == scene), None) if scene else scenes[0]
-    if node is None:
+    names = [n.name for n in scenes]
+    was = _match_scenes(names, project.scene_docs(base)) if base else {}
+    if scene is not None and scene not in names and not base:
         raise CodeError(f"There is no Scene called {scene} in this code.")
-    construct_fn = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "construct")
+    at = names.index(scene) if scene in names else 0
+    if base and scene not in names:  # the scene being edited was renamed in the code: follow it
+        old = base["scene"].get("name")
+        at = next((i for i, n in enumerate(names) if n in was and was[n]["scene"].get("name") == old), 0)
     src = _Source(code)
 
-    doc = project.new_project()
+    shared = project.new_project()
     if base:
-        doc.update({k: copy.deepcopy(v) for k, v in base.items() if k in ("config", "markers", "constructions")})
-    doc["scene"] = {"name": node.name, "base": ", ".join(ast.unparse(b) for b in node.bases) or "Scene"}
+        shared.update({k: copy.deepcopy(v) for k, v in base.items() if k in ("config", "constructions")})
+    # The definitions stay definitions while all of their code is still there as they generate it; once it was
+    # edited, all of it is header code (in its own order: one may use another).
+    statements = _def_statements(base)
+    whole = bool(statements) and all(_def_texts(d, base["defs"]) <= _module_texts(tree, scenes[0]) for d in base["defs"])
+    shared["header"], footer = _header(src, tree, scenes, shared["config"], statements if whole else None)
+    if whole:
+        shared["defs"] = copy.deepcopy(base["defs"])
+    if footer:
+        shared["footer"] = footer
+    between = [""] + ["\n".join(src.lines[a.end_lineno:_first_line(b) - 1]) for a, b in zip(scenes, scenes[1:])]
+
+    ns = dict(vars(catalog.manim()))
+    from manim.utils import rate_functions
+
+    ns.update({k: v for k, v in vars(rate_functions).items() if not k.startswith("_")})
+    ns.update(catalog.header_namespace("\n\n".join(x for x in [shared["header"], *between] if x.strip())))
+    # a scene whose text is still what the project's scene generates is that scene, untouched
+    same = _scene_sources(codegen.generate(base, latex=True).source) if base and len(scenes) > 1 else {}
+    texts = _scene_sources(code) if same else {}
+    docs: list[dict] = []
+    for i, node in enumerate(scenes):
+        old = was.get(node.name)
+        if i != at and old and old["scene"].get("name") == node.name and texts.get(node.name) == same.get(node.name, 0):
+            view = copy.deepcopy({k: old[k] for k in project.SCENE_KEYS if k in old})
+        else:
+            view, found_notes = _read_scene(src, node, classes, ns, shared, old)
+            notes += [f"{node.name}: {n}" if len(scenes) > 1 else n for n in found_notes]
+        view["scene"].pop("above", None)
+        if between[i].strip() or i and between[i].count("\n") != 1:  # (two blank lines are what codegen writes)
+            view["scene"]["above"] = between[i]
+        docs.append(view)
+    doc = project.with_scenes(shared, docs, at)
+    if len(docs) > 1:
+        doc["version"] = project.FORMAT_VERSION
+    plan = codegen.merged_plan([construct.plan(d) for d in project.scene_docs(doc)])
+    # Helpers codegen writes only for constructions: when the document no longer has those, the code still needs them.
+    emitted = {construct.CONSTRAINTS_SOURCE: plan.uses_constraints, construct.GEOMETRY_SOURCE: plan.uses_geometry,
+               construct.TERMS_SOURCE: plan.uses_terms,
+               tex.NUMBERS_SOURCE: not tex.latex_available()}  # written again by codegen when LaTeX is missing
+    missing = [h for h in found if not emitted.get(h)]
+    if missing:
+        extra = ([construct.TERMS_IMPORT] if construct.TERMS_SOURCE in missing else []) + [h.strip("\n") for h in missing]
+        doc["header"] = "\n\n".join(x for x in [doc["header"].rstrip("\n"), *extra] if x) + "\n"
+    _keep_top(raw, scenes[0], doc, plan)
+    return Imported(doc, names, notes, translated)
+
+
+def _read_scene(src: _Source, node: ast.ClassDef, classes: dict[str, ast.ClassDef], ns: dict[str, Any], shared: dict,
+                base: dict | None) -> tuple[dict, list[str]]:
+    """One scene class as the scene part of a document (project.SCENE_KEYS), and the notes on it. ``base``: the same
+    scene in the document the code was generated from."""
+    construct_fn = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "construct")
+    doc: dict[str, Any] = {**shared, "scene": {"name": node.name, "base": ", ".join(ast.unparse(b) for b in node.bases) or "Scene"},
+                           "markers": copy.deepcopy((base or {}).get("markers") or [])}
     if node.decorator_list:  # they can change the class (its attributes, its methods), so they stay
         doc["scene"]["decorators"] = "\n".join("@" + src.seg(d) for d in node.decorator_list)
     before, after = _members(src, node, construct_fn)
@@ -1097,28 +1185,27 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None) -
         doc["scene"]["members"] = before
     if after:
         doc["scene"]["members_after"] = after
-    # The definitions stay definitions while all of their code is still there as they generate it; once it was
-    # edited, all of it is header code (in its own order: one may use another).
-    statements = _def_statements(base)
-    whole = bool(statements) and all(_def_texts(d, base["defs"]) <= _module_texts(tree, node) for d in base["defs"])
-    doc["header"], footer = _header(src, tree, node, doc["config"], statements if whole else None)
-    if whole:
-        doc["defs"] = copy.deepcopy(base["defs"])
-    if footer:
-        doc["footer"] = footer
 
-    ns = dict(vars(catalog.manim()))
-    from manim.utils import rate_functions
-
-    ns.update({k: v for k, v in vars(rate_functions).items() if not k.startswith("_")})
-    ns.update(catalog.header_namespace(doc["header"]))
     imp = _Importer(src, ns, base)
-    bases = [ns.get(ast.unparse(b).split(".")[-1]) for b in node.bases]
-    imp.scene_cls = next((b for b in bases if isinstance(b, type) and issubclass(b, catalog.manim().Scene)), None)
-    if imp.scene_cls is not None:
-        own = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}  # the class's own methods aren't the base's
-        imp.scene_methods = [m for m in catalog.scene_methods(imp.scene_cls) if m not in own and m not in ("play", "wait", "add", "remove")]
-    imp.own_methods = [n.name for n in node.body if isinstance(n, ast.FunctionDef) and n.name not in ("construct", "play", "wait", "add", "remove")]
+    own: list[str] = []  # methods defined in the class, and in the file's classes it is made from
+    look, seen = [node], set()
+    while look:
+        cls = look.pop(0)
+        if cls.name in seen:
+            continue
+        seen.add(cls.name)
+        own += [n.name for n in cls.body if isinstance(n, ast.FunctionDef)]
+        for b in cls.bases:
+            name = ast.unparse(b).split(".")[-1]
+            made = ns.get(name)
+            if isinstance(made, type) and issubclass(made, catalog.manim().Scene):
+                imp.scene_cls = imp.scene_cls or made
+            elif name in classes:
+                look.append(classes[name])
+    basic = ("play", "wait", "add", "remove")
+    if imp.scene_cls is not None:  # the class's own methods aren't the base's
+        imp.scene_methods = [m for m in catalog.scene_methods(imp.scene_cls) if m not in own and m not in basic]
+    imp.own_methods = [n for n in dict.fromkeys(own) if n not in ("construct", *basic)]
     body = list(construct_fn.body)
     if base:  # the helper object codegen makes for constructions
         plan = construct.plan(base)
@@ -1129,15 +1216,5 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None) -
     imp.run(body, construct_fn.lineno)
     doc["objects"] = imp.objects
     doc["timeline"] = _restore_disabled(base, imp.steps, imp.reused_steps) if base else imp.steps
-    plan = construct.plan(doc)
-    _keep_written(doc, plan)
-    # Helpers codegen writes only for constructions: when the document no longer has those, the code still needs them.
-    emitted = {construct.CONSTRAINTS_SOURCE: plan.uses_constraints, construct.GEOMETRY_SOURCE: plan.uses_geometry,
-               construct.TERMS_SOURCE: plan.uses_terms,
-               tex.NUMBERS_SOURCE: not tex.latex_available()}  # written again by codegen when LaTeX is missing
-    missing = [h for h in found if not emitted.get(h)]
-    if missing:
-        extra = ([construct.TERMS_IMPORT] if construct.TERMS_SOURCE in missing else []) + [h.strip("\n") for h in missing]
-        doc["header"] = "\n\n".join(x for x in [doc["header"].rstrip("\n"), *extra] if x) + "\n"
-    _keep_top(raw, node, doc, plan)
-    return Imported(doc, [n.name for n in scenes], imp.notes)
+    _keep_written(doc, construct.plan(doc))
+    return {k: doc[k] for k in project.SCENE_KEYS}, imp.notes

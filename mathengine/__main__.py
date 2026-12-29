@@ -116,18 +116,27 @@ def _warmup() -> None:
     catalog.build()
 
 
-def _render(project: str, quality: str, output: str | None) -> int:
+def _render(project: str, quality: str, output: str | None, scene: str | None = None) -> int:
     from . import render, runtime
-    from .project import load_project
+    from .project import editing, load_project, scene_docs
 
     doc = load_project(project)
-    check = runtime.run(doc, None, render=False)
-    _print_diagnostics(check.diagnostics)
-    if check.error:
-        print(f"error: {check.error['message']}", file=sys.stderr)
-        return 1
+    names = [d["scene"].get("name") or "MainScene" for d in scene_docs(doc)]
+    if scene is not None:
+        if scene not in names:
+            print(f"error: there is no scene called {scene} in this project (it has {', '.join(names)})", file=sys.stderr)
+            return 1
+        names = [scene]
+    scenes = []
+    for name in names:
+        check = runtime.run(editing(doc, name) if "scenes" in doc else doc, None, render=False)
+        _print_diagnostics(check.diagnostics)
+        if check.error:
+            print(f"error: {name + ': ' if len(names) > 1 else ''}{check.error['message']}", file=sys.stderr)
+            return 1
+        scenes.append((name, check.plays))
     out = output or str(Path(project).with_suffix(".mp4"))
-    job = render.RenderJob(doc, quality, out, str(Path(project).resolve()), check.plays)
+    job = render.RenderJob(doc, quality, out, str(Path(project).resolve()), scenes=scenes)
     job.start()
     while job.state in ("queued", "running"):
         print(f"\r{job.message:<40} {job.progress * 100:5.1f}%", end="", flush=True)
@@ -153,9 +162,8 @@ def _import(file: str, scene: str | None, output: str | None) -> int:
     save_project(out, res.doc)
     for note in res.notes:
         print(f"note: {note}", file=sys.stderr)
-    others = [s for s in res.scenes if s != res.doc["scene"]["name"]]
-    if others:
-        print(f"note: imported {res.doc['scene']['name']}; the file also has {', '.join(others)} (choose with -s)", file=sys.stderr)
+    if len(res.scenes) > 1:
+        print(f"note: imported {len(res.scenes)} scenes: {', '.join(res.scenes)}", file=sys.stderr)
     print(out)
     return 0
 
@@ -181,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "import":
         p = argparse.ArgumentParser(prog="manim-studio import", description="Turn a manim .py file into a project.")
         p.add_argument("file")
-        p.add_argument("-s", "--scene", help="which Scene class (default: the first one)")
+        p.add_argument("-s", "--scene", help="which Scene class to open first (the others come along; default: the first one)")
         p.add_argument("-o", "--output", help="project file to write (default: next to the .py file)")
         args = p.parse_args(argv[1:])
         return _import(args.file, args.scene, args.output)
@@ -193,9 +201,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("-q", "--quality", default="project",
                            help="preview | 720p | 1080p | 1440p | 4k | project (use the project's settings)")
             p.add_argument("-o", "--output")
+            p.add_argument("-s", "--scene", help="render only this scene (default: every scene, one after another, as one video)")
         args = p.parse_args(argv[1:])
         if cmd == "render":
-            return _render(args.project, args.quality, args.output)
+            return _render(args.project, args.quality, args.output, args.scene)
         from .codegen import generate
         from .project import load_project
 

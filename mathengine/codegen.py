@@ -31,7 +31,7 @@ import textwrap
 import tokenize
 from dataclasses import dataclass, field
 
-from . import construct, defs, tex, timeline
+from . import construct, defs, project, tex, timeline
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 EPS = 1e-6
@@ -41,7 +41,7 @@ EPS = 1e-6
 class Generated:
     source: str
     # 1-based line number -> (kind, id) of the document element that produced it: ("object", id),
-    # ("step", id), ("anim", id) or ("header", "header")
+    # ("step", id), ("anim", id) or ("header", "header"); ("scene", name) in the project's other scenes
     linemap: dict[int, tuple[str, str]] = field(default_factory=dict)
     # problems with constructions and the timeline (missing sources, cycles…); the scene still compiles
     diagnostics: list[dict] = field(default_factory=list)
@@ -405,29 +405,62 @@ def _without_latex(doc: dict) -> tuple[dict, list[tuple[str, str, str]]]:
     return {**doc, "objects": objects}, notes
 
 
+def _needed_scenes(docs: list[dict], at: int) -> set[int]:
+    """The scenes the one at ``at`` needs to run: those named in it, in the module code, or in one of these."""
+    names = {(d.get("scene") or {}).get("name") or "MainScene": i for i, d in enumerate(docs)}
+
+    def words(d: dict) -> set[str]:
+        return set(_WORD.findall(json.dumps([d.get("scene"), d.get("objects"), d.get("timeline")])))
+
+    module = set(_WORD.findall(project.module_code(docs[at]) + "\n" + (docs[at].get("footer") or "")))
+    for d in docs:
+        module |= set(_WORD.findall((d.get("scene") or {}).get("above") or ""))
+    need, new = set(), {at} | {i for n, i in names.items() if n in module}
+    while new:
+        i = new.pop()
+        need.add(i)
+        found = words(docs[i])
+        new |= {j for n, j in names.items() if n in found} - need
+    return need
+
+
+def merged_plan(plans: list[construct.Plan]) -> construct.Plan:
+    """What the scenes together need above them in the file."""
+    out = construct.Plan()
+    for p in plans:
+        out.uses_constraints = out.uses_constraints or p.uses_constraints
+        out.uses_geometry = out.uses_geometry or p.uses_geometry
+        out.uses_terms = out.uses_terms or p.uses_terms
+        out.helpers |= p.helpers
+    return out
+
+
 def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Generated:
-    """Python source for the document. ``latex``: whether LaTeX can be used (default: is it installed here)."""
+    """Python source for the project: the whole manim file, with every scene in order. The line map, spans and
+    diagnostics are those of the scene being edited. ``preview``: only that scene, with the runtime's hooks (and any
+    scene it needs). ``latex``: whether LaTeX can be used (default: is it installed here)."""
     if latex is None:
         latex = tex.latex_available()
-    notes: list[tuple[str, str, str]] = []
-    if not latex:
-        doc, notes = _without_latex(doc)
+    docs = project.scene_docs(doc)
+    at = project.scene_at(doc) if len(docs) > 1 else 0
+    need = _needed_scenes(docs, at) if preview and len(docs) > 1 else set(range(len(docs)))
+    plans: dict[int, construct.Plan] = {}
+    for i in sorted(need):
+        notes: list[tuple[str, str, str]] = []
+        if not latex:
+            docs[i], notes = _without_latex(docs[i])
+        plans[i] = construct.plan(docs[i])
+        for oid, level, message in notes:
+            plans[i].diag(oid, level, message)
+    plan = plans[at]
+    _check_timeline(timeline.steps(docs[at]), plan, plan.invalid_anims)
+    uses = plan if len(docs) == 1 else merged_plan(list(plans.values()))
+
     w = _Writer()
     emit = w.emit
-    scene = doc.get("scene", {})
-    scene_name = scene.get("name") or "MainScene"
-    base = scene.get("base") or "Scene"
-    cfg = doc.get("config", {})
-    plan = construct.plan(doc)
-    for oid, level, message in notes:
-        plan.diag(oid, level, message)
-    skip = plan.invalid_anims
-    steps = timeline.steps(doc)
-    _check_timeline(steps, plan, skip)
-
-    top = top_lines(doc, plan, preview, latex)
+    top = top_lines(doc, uses, preview, latex)
     written = doc.get("top_written")
-    if not preview and written and written.get("gen") == "\n".join(t for t, _ in top_lines(doc, plan, False, True)):
+    if not preview and written and written.get("gen") == "\n".join(t for t, _ in top_lines(doc, uses, False, True)):
         # the top of the file as the code had it (its imports, config, helpers, blank lines)
         for line in written.get("as", "").split("\n"):
             emit(line, ("header", "header"))
@@ -438,6 +471,39 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
     else:
         for text, ref in top:
             emit(text, ref)
+    spans: dict[str, list[tuple[int, int, int, int]]] = {}
+    for i, d in enumerate(docs):
+        above = (d.get("scene") or {}).get("above")
+        if above:  # the file's text between the scene before it and its class
+            for line in above.split("\n"):
+                emit(line, ("header", "header") if line.strip() else None)
+        elif i:
+            emit("")
+            emit("")
+        if i not in need:
+            continue
+        if i == at:
+            _emit_scene(w, d, plans[i], preview, spans)
+        else:
+            start = len(w.lines)
+            _emit_scene(w, d, plans[i], False, {})
+            name = (d.get("scene") or {}).get("name") or "MainScene"
+            w.linemap.update({n: ("scene", name) for n in range(start + 1, len(w.lines) + 1)})
+    footer = (doc.get("footer") or "").rstrip()
+    if footer:
+        emit("")
+        emit("")
+        emit(footer, ("header", "header"))
+    return Generated("\n".join(w.lines) + "\n", w.linemap, [d.to_json() for d in plan.diagnostics], plan.part_index, spans)
+
+
+def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, spans: dict[str, list[tuple[int, int, int, int]]]) -> None:
+    """One scene's class."""
+    emit = w.emit
+    scene = doc.get("scene", {})
+    scene_name = scene.get("name") or "MainScene"
+    base = scene.get("base") or "Scene"
+    skip = plan.invalid_anims
     decorators = (scene.get("decorators") or "").strip("\n")
     if decorators:
         emit(decorators, ("header", "header"))
@@ -455,7 +521,6 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
     # Objects are created where the code creates them: at the top, or right after the step they follow.
     full = doc.get("timeline") or []
     groups = placement_groups(doc)
-    spans: dict[str, list[tuple[int, int, int, int]]] = {}
 
     def placed(elem: dict, start: int, step: dict | None = None) -> None:
         if not preview:
@@ -554,12 +619,6 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
     if after:
         emit("")
         emit(after, ("header", "members"), 4)
-    footer = (doc.get("footer") or "").rstrip()
-    if footer:
-        emit("")
-        emit("")
-        emit(footer, ("header", "header"))
-    return Generated("\n".join(w.lines) + "\n", w.linemap, [d.to_json() for d in plan.diagnostics], plan.part_index, spans)
 
 
 def _spans(lines: list[str], start: int, end: int, eid: str, step: dict | None, skip: set[str],

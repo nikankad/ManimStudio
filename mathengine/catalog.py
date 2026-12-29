@@ -1106,7 +1106,15 @@ def header_namespace(header: str) -> dict[str, Any]:
     ns["np"] = np
     try:
         exec(compile(header, "<mathengine-header>", "exec"), ns)
-    except Exception:
-        return {}
+    except Exception:  # what can't run here (a missing package, a class made from a scene) doesn't hide the rest
+        try:
+            body = ast.parse(header).body
+        except SyntaxError:
+            return {}
+        for node in body:
+            try:
+                exec(compile(ast.Module([node], []), "<mathengine-header>", "exec"), ns)
+            except Exception:
+                continue
     base = set(vars(m)) | set(vars(rate_functions))
     return {k: v for k, v in ns.items() if k not in base and k != "np" and not k.startswith("__")}

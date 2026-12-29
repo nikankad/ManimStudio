@@ -21,7 +21,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from . import catalog, codegen, defs, importer, mathexpr, opener, prefs, recent, recovery, render, runtime, samples, starters, tex, version
-from .project import ProjectError, load_project, new_project, resolve_project_path, save_project, upgrade_template
+from .project import ProjectError, editing, load_project, new_project, resolve_project_path, save_project, scene_docs, upgrade_template
 
 LIBRARY_PATH = Path.home() / ".mathengine" / "constructions.json"
 
@@ -270,12 +270,12 @@ class Handler(BaseHTTPRequestHandler):
             code = str(body.get("code", ""))
             scene = body.get("scene") or None
             with self.app.manim_lock:
-                if scene and scene not in importer.scenes_in(code):
-                    scene = None  # renamed in the code: follow it
-                res = importer.import_code(code, scene, body.get("base"))
+                if scene and not body.get("base") and scene not in importer.scenes_in(code):
+                    scene = None
+                res = importer.import_code(code, scene, body.get("base"))  # (a scene renamed in the code is followed)
         except importer.CodeError as exc:
             return {"ok": False, "error": exc.message, "line": exc.line}
-        return {"ok": True, "doc": res.doc, "scenes": res.scenes, "notes": res.notes}
+        return {"ok": True, "doc": res.doc, "scenes": res.scenes, "notes": res.notes, "translated": res.translated}
 
     def api_export_code(self, _q: dict, body: dict) -> dict:
         path = Path(body["path"]).expanduser()
@@ -284,11 +284,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_render(self, _q: dict, body: dict) -> dict:
         key = self.app.project_path or "untitled"
-        with self.app.manim_lock:  # validate first so errors show in the editor, not a log
-            check = runtime.run(body["doc"], None, render=False)
-        if check.error:
-            return {"state": "error", "message": check.error["message"], "error": check.error}
-        job = render.RenderJob(body["doc"], body.get("quality", "preview"), body.get("output"), key, check.plays)
+        docs = scene_docs(body["doc"]) if body.get("all") else [body["doc"]]  # every scene, as one video, or the one being edited
+        scenes: list[tuple[str, int]] = []
+        for d in docs:
+            name = d["scene"].get("name") or "MainScene"
+            with self.app.manim_lock:  # validate first so errors show in the editor, not a log
+                check = runtime.run(editing(body["doc"], name) if len(docs) > 1 else d, None, render=False)
+            if check.error:
+                where = f"{name}: " if len(docs) > 1 else ""
+                return {"state": "error", "message": where + check.error["message"], "error": check.error, "scene": name}
+            scenes.append((name, check.plays))
+        job = render.RenderJob(body["doc"], body.get("quality", "preview"), body.get("output"), key, scenes=scenes)
         if body.get("quality") == "preview":
             for old in list(self.app.jobs.values()):
                 if old.quality == "preview" and old.state in ("queued", "running"):
@@ -322,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.manim_lock:
             res = importer.import_code(Path(path).expanduser().read_text(encoding="utf-8"))
         self.app.project_path = None
-        return {"doc": res.doc, "path": None, "imported": path, "notes": res.notes, "scenes": res.scenes}
+        return {"doc": res.doc, "path": None, "imported": path, "notes": res.notes, "scenes": res.scenes, "translated": res.translated}
 
     def api_project_open(self, _q: dict, body: dict) -> dict:
         path = str(resolve_project_path(body["path"]))
