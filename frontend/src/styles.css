@@ -860,6 +860,18 @@ button.lib-item { text-align: left; font-size: 11px; overflow: hidden; text-over
 .ease-curve .pull { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; }
 .ease-curve .curve { fill: none; stroke: var(--warn); stroke-width: 2; }
 .ease-curve circle { fill: var(--accent); stroke: #fff; cursor: ns-resize; }
+.sound-head { border-left-color: #3b7f86; }
+.sound-clip { position: absolute; overflow: hidden; background: #173c40; border: 1px solid #3b7f86; border-radius: 4px; cursor: grab; }
+.sound-clip.sel { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
+.sound-clip.err { background: #4a2020; border-color: var(--danger, #d66); }
+.sound-clip svg { position: absolute; top: 0; }
+.sound-clip path { fill: #5fc0ca; }
+.sound-clip line { stroke: #fff; stroke-opacity: 0.55; stroke-dasharray: 2 2; }
+.sound-name { position: absolute; left: 8px; top: 1px; font-size: 10px; color: #e6f6f7; text-shadow: 0 0 3px #0b2326, 0 0 3px #0b2326; pointer-events: none; white-space: nowrap; }
+.sound-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
+.sound-edge.in { left: 0; }
+.sound-edge.out { right: 0; }
+.voice.on { color: #fff; background: #8c2f2f; }
 .guide { stroke: #e05cd0; stroke-width: 1; pointer-events: none; }
 .pull { stroke: var(--accent); stroke-width: 1; opacity: 0.7; pointer-events: none; }
 .pull-handle { fill: var(--panel, #1c2430); }

@@ -173,7 +173,18 @@ def upgrade(doc: dict) -> dict:
     return base
 
 
+def files_folder(doc: dict | None, path: str | Path | None) -> str | None:
+    """Where the files a project's code names (pictures, sounds) are: beside the .py file it was opened from
+    (``doc["folder"]``) while that folder is there, else beside the project."""
+    said = (doc or {}).get("folder")
+    if isinstance(said, str) and said and Path(said).is_dir():
+        return said
+    return str(Path(path).expanduser().resolve().parent) if path else None
+
+
 def save_project(path: str | Path, doc: dict) -> None:
+    if doc.get("folder") and Path(path).expanduser().resolve().parent == Path(doc["folder"]):
+        doc = {k: v for k, v in doc.items() if k != "folder"}  # (beside them now)
     doc = {**doc, "version": FORMAT_VERSION if doc.get("scenes") else 4}
     p = Path(path).expanduser()
     tmp = p.with_suffix(p.suffix + ".tmp")

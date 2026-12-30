@@ -11,6 +11,7 @@ import {
 import type { Anim, Marker, RunResult, SceneDoc, Step } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
 import { AddStep } from './AddStep';
+import { placeSounds, SOUND_ROW, SoundClip, useSoundFiles, VoiceButton } from './Sound';
 import { SceneTabs } from './SceneTabs';
 import { rampPath, ratePath } from './rates';
 import { clipRoles, type ClipRole } from '../clipRole';
@@ -218,7 +219,11 @@ export function Timeline() {
   const rowH = (r: number) => heights[r] || ROW;
   const tracksH = (n: number) => { let h = 0; for (let i = 0; i < n; i++) h += rowH(i); return h; };
   const rowTop = (r: number) => RULER + stripH + tracksH(r);
-  const totalH = RULER + stripH + tracksH(rows) + 36; // room for + Add track
+  useSoundFiles();
+  const placed = placeSounds(sdoc, slay);
+  const soundRows = placed.reduce((n, p) => Math.max(n, p.row + 1), 0);
+  const soundTop = (r: number) => RULER + stripH + tracksH(rows) + r * SOUND_ROW;
+  const totalH = RULER + stripH + tracksH(rows) + soundRows * SOUND_ROW + 36; // room for + Add track
 
   useLayoutEffect(() => {
     const el = laneRef.current!;
@@ -274,6 +279,7 @@ export function Timeline() {
   const snapPoints = (exclude: Set<string>) => {
     const pts = [0, time, ...(doc.markers ?? []).filter((m) => !exclude.has(m.id) && !(m.anchor && exclude.has(m.anchor.id))).map((m) => markerTime(m, lay))];
     for (const [id, sp] of [...lay.steps, ...lay.anims]) if (!exclude.has(id)) pts.push(sp.start, sp.end);
+    for (const p of placed) if (!exclude.has(p.snd.step.id)) for (const [a, b] of [[0, p.info?.duration ?? 0], ...(p.info?.phrases ?? [])]) pts.push(p.snd.at + a, p.snd.at + b);
     return pts;
   };
   // Times written into the code stay readable: whole frames only when zoomed far in, else round numbers.
@@ -712,6 +718,7 @@ export function Timeline() {
           <span className="sep" />
           <button className="ghost small" onClick={() => addStep('wait')} title="A pause at the playhead: self.wait(1)">+ Wait</button>
           <AddStep />
+          <VoiceButton />
         </div>
         <div className="spacer" />
         <span className="muted small mono">{timecode(end)}</span>
@@ -739,6 +746,9 @@ export function Timeline() {
                   title={`Drag to change V${r + 1}'s height; double-click for the usual height`}
                   onPointerDown={(e) => startTrackResize(e, r)} onDoubleClick={() => resizeTrack(r, 0, true)} />
               </div>
+            ))}
+            {Array.from({ length: soundRows }, (_, r) => (
+              <div key={`s${r}`} className="track-head sound-head" style={{ height: SOUND_ROW }} title="The scene's sounds, where they play: self.add_sound(…)"><span className="th-name">A{r + 1}</span></div>
             ))}
             <button className="track-add" title="Add an empty track below the others. A clip moved onto it plays after the animations above it in its self.play" onClick={() => setTrackCount(rows + 1)}>+ Add track</button>
           </div>
@@ -781,6 +791,8 @@ export function Timeline() {
             </div>
             {stripH > 0 && <div className="lane-row steps-lane" style={{ top: RULER, height: stripH }} />}
             {Array.from({ length: rows }, (_, r) => <div key={r} className="lane-row" style={{ top: rowTop(r), height: rowH(r) }} />)}
+            {Array.from({ length: soundRows }, (_, r) => <div key={`s${r}`} className="lane-row sound-lane" style={{ top: soundTop(r), height: SOUND_ROW }} />)}
+            {placed.map((p, i) => <SoundClip key={`${p.snd.step.id}${i}`} placed={p} top={soundTop(p.row)} x={x} pps={pps} laneW={laneW} snap={(t) => snapTo(t, new Set([p.snd.step.id]))} onGuide={setGuide} />)}
             {/* Each self.play is the shaded column behind its clips: click it to select the group (its own settings, its
                 length), drag one of its clips once it is selected to move the group, drag its right edge to retime it. */}
             {sdoc.timeline.filter((s) => s.kind === 'play' && !s.disabled).map((s) => {
@@ -839,7 +851,7 @@ export function Timeline() {
         </div>
       </div>
 
-      <ZoomBar laneW={laneW} end={end} />
+      <ZoomBar laneW={laneW} end={Math.max(end, ...placed.map((p) => p.snd.at + (p.info?.duration ?? 0)))} />
       {menu && <ClipMenu {...menu} onClose={() => setMenu(null)} />}
     </div>
   );
@@ -869,7 +881,7 @@ function setView(patch: Partial<{ pps: number; start: number }>) {
 }
 
 export function zoomToFit(laneW = 800) {
-  const end = Math.max(2, docLayout().end);
+  const end = Math.max(2, docLayout().end, ...placeSounds(getState().doc, docLayout()).map((p) => p.snd.at + (p.info?.duration ?? 0)));
   setView({ pps: clamp((laneW - 40) / end, 4, 4000), start: 0 });
 }
 

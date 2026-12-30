@@ -1,9 +1,10 @@
 import { group, ungroup } from '../arrange';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { forgetSounds } from '../sound';
 import { api, askPath } from '../api';
 import {
   addMarker, clearRange, playRange, setRangePoint, commitTransform, copyClips, cutClips, deleteSelection, docKey, previewFresh, renderPreview, duplicateObjects, editPoints, fps, frameSnap, getState, isOwnRecovery, loadDoc, selectedObjectIds,
-  pasteClips, projectEpoch, redo, sequenceEnd, setPlaying, setState, toast, toggleDisabled, undo, updateDoc, useStore,
+  pasteClips, projectEpoch, redo, sequenceEnd, setPlaying, setState, timecode, toast, toggleDisabled, undo, updateDoc, useStore,
 } from '../store';
 import { renameScene, sceneAt, sceneParts, stepScene } from '../scenes';
 import { noteTry } from './TryThis';
@@ -47,6 +48,7 @@ async function saveCurrentProject(saveAs: boolean, opened: number) {
   await api.saveProject(path, snapshot);
   if (projectEpoch() !== opened) return;
   // Only this snapshot reached disk. Keep later edits dirty, and keep their recovery copy.
+  forgetSounds();
   setState({ path, dirty: getState().doc !== snapshot });
   toast(`Saved ${path}`);
 }
@@ -467,14 +469,27 @@ function SettingsPanel() {
   );
 }
 
+const FORMATS = [
+  { ext: 'mp4', name: 'Video (MP4)', files: 'MP4 video (*.mp4)', note: '' },
+  { ext: 'mov', name: 'Video with a clear background (MOV)', files: 'QuickTime video (*.mov)', note: 'To lay over other footage in a video editor. The files are large.' },
+  { ext: 'webm', name: 'Video with a clear background (WebM)', files: 'WebM video (*.webm)', note: 'Small, for web pages and slides.' },
+  { ext: 'gif', name: 'GIF', files: 'GIF (*.gif)', note: 'Up to 25 pictures a second and no sound. 720p or smaller keeps the file reasonable.' },
+  { ext: 'png', name: 'Picture (PNG)', files: 'PNG picture (*.png)', note: 'picture' },
+];
+
 function ExportPanel() {
   const doc = useStore((s) => s.doc);
   const path = useStore((s) => s.path);
   const [quality, setQuality] = useState('project');
+  const [form, setForm] = useState('mp4');
+  const [clear, setClear] = useState(false);
+  const time = useStore((s) => s.time);
+  const kind = FORMATS.find((f) => f.ext === form)!;
   const scenes = sceneParts(doc);
   const [all, setAll] = useState(scenes.length > 1);
   const [output, setOutput] = useState(() => (path ? path.replace(PROJECT_EXT, '.mp4') : ''));
-  const suggested = `${path ? path.split(/[\\/]/).pop()!.replace(PROJECT_EXT, '') : doc.scene.name || 'scene'}.mp4`;
+  const chooseForm = (ext: string) => { setForm(ext); setOutput((o) => (o ? o.replace(/\.\w+$/, `.${ext}`) : o)); };
+  const suggested = `${path ? path.split(/[\\/]/).pop()!.replace(PROJECT_EXT, '') : doc.scene.name || 'scene'}.${form}`;
   const [job, setJob] = useState<Job | null>(null);
   const jobRef = useRef<string | null>(null);
   useEffect(() => () => { jobRef.current = null; }, []);
@@ -482,11 +497,11 @@ function ExportPanel() {
   const start = async () => {
     let out = output;
     if (!out) {
-      out = (await askPath('save', suggested, ['MP4 video (*.mp4)'], 'Save video to path:')) ?? '';
+      out = (await askPath('save', suggested, [kind.files], `Save ${form === 'png' ? 'picture' : 'video'} to path:`)) ?? '';
       if (!out) return;
       setOutput(out);
     }
-    const j = await api.render(doc, quality, out, all && scenes.length > 1);
+    const j = await api.render(doc, quality, out, form !== 'png' && all && scenes.length > 1, form === 'png' ? { format: form, at: time, clear } : { format: form });
     setJob(j);
     if (!j.id || j.state === 'error') return;
     noteTry('exported');
@@ -500,7 +515,15 @@ function ExportPanel() {
   const running = job && (job.state === 'running' || job.state === 'queued');
   return (
     <Modal title="Export video">
-      {scenes.length > 1 && (
+      <label className="param">
+        <span className="pname">As</span>
+        <select className="field" aria-label="Format" value={form} onChange={(e) => chooseForm(e.target.value)}>
+          {FORMATS.map((f) => <option key={f.ext} value={f.ext}>{f.name}</option>)}
+        </select>
+      </label>
+      {kind.note && <p className="muted small">{form === 'png' ? `The picture at the playhead, ${timecode(time)}.` : kind.note}</p>}
+      {form === 'png' && <label className="check"><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> Clear background</label>}
+      {form !== 'png' && scenes.length > 1 && (
         <label className="param">
           <span className="pname">What</span>
           <select className="field" aria-label="What to export" value={all ? 'all' : 'one'} onChange={(e) => setAll(e.target.value === 'all')}>
@@ -523,7 +546,7 @@ function ExportPanel() {
         <span className="pname">Output</span>
         <div className="row">
           <Field className="mono" value={output} placeholder="choose a file…" onChange={setOutput} />
-          <button className="ghost" onClick={async () => { const p = await askPath('save', suggested, ['MP4 video (*.mp4)'], 'Save video to path:'); if (p) setOutput(p); }}>Browse</button>
+          <button className="ghost" onClick={async () => { const p = await askPath('save', suggested, [kind.files], `Save ${form === 'png' ? 'picture' : 'video'} to path:`); if (p) setOutput(p); }}>Browse</button>
         </div>
       </label>
       {job && (

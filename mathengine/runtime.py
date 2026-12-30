@@ -363,6 +363,16 @@ def _map_error(exc: BaseException, filename: str, gen: codegen.Generated) -> dic
     }
 
 
+def _save_picture(scene: Any, dest: str, clear: bool) -> None:
+    from PIL import Image
+
+    scene.renderer.static_image = None
+    scene.renderer.update_frame(scene, ignore_skipping=True)
+    img = Image.fromarray(scene.renderer.get_frame())
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    (img if clear else img.convert("RGB")).save(dest, format="PNG")
+
+
 def _render_png(scene: Any, max_width: int) -> str:
     from PIL import Image
 
@@ -589,7 +599,11 @@ def _media_dir():
     return cache_root() / "preview-media"
 
 
-def run(doc: dict, target: float | None = None, render: bool = True, preview_width: int = 960, until: str | None = None) -> RunResult:
+folder: str | None = None  # the open project's: files the code names (pictures, sounds) are looked for there too
+
+
+def run(doc: dict, target: float | None = None, render: bool = True, preview_width: int = 960, until: str | None = None,
+        picture: str | None = None, clear: bool = False) -> RunResult:
     """Execute the document. With ``target`` set, stop at that time and render a frame. ``until``: stop when the
     object of this name is made and set up (just before the next play or wait); ``registry`` then has the objects."""
     m = manim()
@@ -618,6 +632,9 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
         "verbosity": "WARNING",
         "progress_bar": "none",
         "media_dir": str(_media_dir()),
+        **({"assets_dir": folder} if folder else {}),
+        **({"pixel_width": full_w, "pixel_height": full_h} if picture else {}),
+        **({"background_opacity": 0.0} if picture and clear else {}),
     }
 
     with m.tempconfig(overrides):
@@ -663,6 +680,8 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
                     result.turned_camera = cam
             if render:
                 try:
+                    if picture:
+                        _save_picture(scene, picture, clear)
                     result.image = _render_png(scene, pw)
                 except Exception as exc:
                     result.error = result.error or _map_error(exc, filename, gen)

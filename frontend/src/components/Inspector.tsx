@@ -5,6 +5,7 @@ import { fadeOutRest,
   timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, ensureSignature, setMarker, deleteMarker,
 } from '../store';
 import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, layout, MARKER_CATEGORIES, markerTime, findStep, groupAnims, literal, newAnim, removeIds, reorder, retime, targetsOf, partSteps, setupRange, ungroup, walk, type AnimRef } from '../timeline';
+import { SoundSection } from './Sound';
 import { EaseCurve } from './EaseCurve';
 import { drawnEase, ratePath } from './rates';
 import { CodeArea } from './CodeArea';
@@ -835,6 +836,7 @@ function StepInspector({ step }: { step: Step }) {
               {step.method && !calls?.includes(step.method) && <option value={step.method}>self.{step.method}</option>}
             </select>
           </section>
+          {step.method === 'add_sound' && <SoundSection step={step} />}
           <ArgsEditor params={callSig?.params ?? []} args={step.args ?? {}} onChange={setArgs} />
         </>
       )}

@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import catalog, codegen, defs, importer, mathexpr, opener, parts, prefs, recent, recovery, render, runtime, samples, starters, tex, version
-from .project import ProjectError, editing, load_project, new_project, resolve_project_path, save_project, scene_docs, upgrade_template
+from . import catalog, codegen, defs, importer, mathexpr, opener, parts, prefs, recent, recovery, render, runtime, samples, sound, starters, tex, version
+from .project import ProjectError, editing, files_folder, load_project, new_project, resolve_project_path, save_project, scene_docs, upgrade_template
 
 LIBRARY_PATH = Path.home() / ".mathengine" / "constructions.json"
 
@@ -40,6 +40,15 @@ class AppState:
         self.set_title: Any = None  # likewise: names the window after the project
         self.dirty = False  # the open project has unsaved changes (reported by the page along with the title)
         self.port = 0
+
+    @property
+    def project_path(self) -> str | None:
+        return self._project_path
+
+    @project_path.setter
+    def project_path(self, path: str | None) -> None:
+        self._project_path = path
+        runtime.folder = files_folder(None, path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -129,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
             ("GET", "/api/prefs"): self.api_prefs,
             ("POST", "/api/prefs"): self.api_set_pref,
             ("POST", "/api/reveal"): self.api_reveal,
+            ("POST", "/api/sound"): self.api_sound,
+            ("POST", "/api/sound/trim"): self.api_sound_trim,
+            ("POST", "/api/sound/record"): self.api_sound_record,
             ("POST", "/api/expr"): self.api_expr,
             ("POST", "/api/repeat"): self.api_repeat,
             ("POST", "/api/defs"): self.api_defs,
@@ -148,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 if m.group(2):
                     job.cancel()
                 return self._json(job.to_json())
+            if path == "/media/sound":
+                return self._file(sound.playable(sound.find((query.get("file") or [""])[0], self._folder()), render.cache_root() / "sounds"), "audio/wav")
             m = re.fullmatch(r"/media/(\w+)\.mp4", path)
             if m:
                 job = self.app.jobs.get(m.group(1))
@@ -174,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         self._send(200, file.read_bytes(), ctype, {"Cache-Control": "max-age=3600"})
 
-    def _file(self, file: Path) -> None:
+    def _file(self, file: Path, ctype: str = "video/mp4") -> None:
         """Serve a file with HTTP Range support (needed for <video> seeking)."""
         size = file.stat().st_size
         rng = self.headers.get("Range")
@@ -189,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             end = min(end, size - 1)
             status = 206
         self.send_response(status)
-        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Cache-Control", "no-store")
@@ -284,6 +298,23 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "error": exc.message, "line": exc.line}
         return {"ok": True, "doc": res.doc, "scenes": res.scenes, "notes": res.notes, "translated": res.translated}
 
+    def _folder(self) -> Path | None:
+        """The project's folder: files its code names are looked for there."""
+        return Path(runtime.folder) if runtime.folder else None
+
+    def api_sound(self, _q: dict, body: dict) -> dict:
+        return sound.info(sound.find(str(body["file"]), self._folder()))
+
+    def api_sound_trim(self, _q: dict, body: dict) -> dict:
+        file = str(body["file"])
+        return {"file": sound.trim(file, sound.find(file, self._folder()), float(body["start"]), float(body["end"]))}
+
+    def api_sound_record(self, _q: dict, body: dict) -> dict:
+        folder = Path(self.app.project_path).parent if self.app.project_path else self._folder()
+        file = sound.save_recording(body["data"], folder / "sounds" if folder else render.cache_root() / "recordings")
+        # named from the project's folder, so it is still found when the folder moves
+        return {"file": file.relative_to(folder).as_posix() if folder and folder == self._folder() else str(file)}
+
     def api_export_code(self, _q: dict, body: dict) -> dict:
         path = Path(body["path"]).expanduser()
         path.write_text(codegen.generate(body["doc"]).source, encoding="utf-8")
@@ -291,6 +322,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_render(self, _q: dict, body: dict) -> dict:
         key = self.app.project_path or "untitled"
+        if body.get("format") == "png" and body.get("at") is not None:
+            return self._picture(body)
         docs = scene_docs(body["doc"]) if body.get("all") else [body["doc"]]  # every scene, as one video, or the one being edited
         scenes: list[tuple[str, int]] = []
         for d in docs:
@@ -301,13 +334,28 @@ class Handler(BaseHTTPRequestHandler):
                 where = f"{name}: " if len(docs) > 1 else ""
                 return {"state": "error", "message": where + check.error["message"], "error": check.error, "scene": name}
             scenes.append((name, check.plays))
-        job = render.RenderJob(body["doc"], body.get("quality", "preview"), body.get("output"), key, scenes=scenes)
+        job = render.RenderJob(body["doc"], body.get("quality", "preview"), body.get("output"), key, scenes=scenes, form=body.get("format", "mp4"), at=body.get("at"),
+                               folder=self._folder())
         if body.get("quality") == "preview":
             for old in list(self.app.jobs.values()):
                 if old.quality == "preview" and old.state in ("queued", "running"):
                     old.cancel()
         self.app.jobs[job.id] = job
         job.start()
+        return job.to_json()
+
+    def _picture(self, body: dict) -> dict:
+        """The picture at one time, as manim draws it at the export's size, saved as a PNG file."""
+        size = render.QUALITIES.get(body.get("quality", ""), ())[:2]
+        doc = {**body["doc"], "config": {**body["doc"].get("config", {}), **(dict(zip(("pixel_width", "pixel_height"), size)))}}
+        with self.app.manim_lock:
+            out = runtime.run(doc, float(body["at"]), render=True, picture=str(Path(body["output"]).expanduser()), clear=bool(body.get("clear")))
+        if out.error:
+            return {"state": "error", "message": out.error["message"], "error": out.error}
+        job = render.RenderJob(doc, "picture", body["output"], self.app.project_path or "untitled")
+        job.state, job.progress, job.result = "done", 1.0, Path(body["output"]).expanduser()
+        job.message = f"Saved {job.result}"
+        self.app.jobs[job.id] = job
         return job.to_json()
 
     def api_project_initial(self, _q: dict, _b: dict) -> dict:
@@ -320,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                     out = {**self._import_file(path), "home": False}
                 else:
                     out = {"doc": load_project(path), "path": path, "home": False, "recovery": recovery.for_path(path)}
+                    runtime.folder = files_folder(out["doc"], path)
                 recent.add(path)
                 return out
             except ProjectError as exc:
@@ -335,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.manim_lock:
             res = importer.import_code(Path(path).expanduser().read_text(encoding="utf-8"), path=path)
         self.app.project_path = None
+        res.doc["folder"] = runtime.folder = str(Path(path).expanduser().resolve().parent)
         return {"doc": res.doc, "path": None, "imported": path, "notes": res.notes, "scenes": res.scenes, "translated": res.translated}
 
     def api_project_open(self, _q: dict, body: dict) -> dict:
@@ -348,12 +398,14 @@ class Handler(BaseHTTPRequestHandler):
             return out
         doc = load_project(path)
         self.app.project_path = path
+        runtime.folder = files_folder(doc, path)
         recent.add(path)
         return {"doc": doc, "path": path, "recovery": recovery.for_path(path)}
 
     def api_project_save(self, _q: dict, body: dict) -> dict:
         save_project(body["path"], body["doc"])
         self.app.project_path = body["path"]
+        runtime.folder = files_folder(body["doc"], body["path"])
         recent.add(body["path"])
         if self._wants_thumbnail(body["path"], body["doc"]):
             threading.Thread(target=self._thumbnail, args=(body["path"], body["doc"]), daemon=True).start()
@@ -401,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         data = recovery.load(str(body.get("id", "")))
         if not data:
             raise ValueError("That unsaved work is gone")
+        runtime.folder = files_folder(data["doc"], data.get("path"))
         return {"doc": data["doc"], "path": data.get("path")}
 
     def api_recovery_clear(self, _q: dict, body: dict) -> dict:

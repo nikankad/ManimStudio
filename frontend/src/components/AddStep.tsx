@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { addStep, getState, sceneCalls, selectedObjectIds, useStore, wrapInBlock } from '../store';
+import { askPath } from '../api';
+import { pyQuote } from '../pyparse';
+import { addStep, getState, sceneCalls, selectedObjectIds, updateDoc, useStore, wrapInBlock } from '../store';
+import { findStep } from '../timeline';
 
 const objNames = () => selectedObjectIds().map((id) => getState().doc.objects.find((o) => o.id === id)?.name ?? '').filter(Boolean);
 
@@ -10,6 +13,14 @@ const CALLS: [string, string, string][] = [
   ['add_subcaption', 'Subtitle', 'A caption saved beside the video'],
   ['next_section', 'Section', 'Start a new section of the video'],
 ];
+
+/** A sound file at the playhead: asks which one. */
+async function addSound() {
+  const file = await askPath('open', '', ['Sound (*.wav;*.mp3;*.m4a;*.ogg;*.flac;*.aac)', 'All files (*.*)'], 'Sound file path:');
+  if (!file) return;
+  const id = addStep('call', { method: 'add_sound' });
+  updateDoc((d) => { findStep(d, id)!.args = { sound_file: pyQuote(file) }; }, 'sound');
+}
 
 /** Everything that can be put at the playhead besides an animation: what it does in words, and the manim it is. */
 export function AddStep() {
@@ -59,7 +70,7 @@ export function AddStep() {
           {item('Value', 'A number or list later steps use', 'k = 2', () => addStep('assign'))}
           {item('Code', 'Any manim code', 'python', () => addStep('code'))}
           <div className="menu-head">The scene</div>
-          {CALLS.filter(([m]) => calls.includes(m)).map(([m, name, what]) => item(name, what, `self.${m}`, () => addStep('call', { method: m })))}
+          {CALLS.filter(([m]) => calls.includes(m)).map(([m, name, what]) => item(name, what, `self.${m}`, () => (m === 'add_sound' ? addSound() : addStep('call', { method: m }))))}
           {rest.length > 0 && (
             <select className="inline scene-call" value="" aria-label="Another scene method" title="Call another method of the scene at the playhead"
               onChange={(e) => { if (e.target.value) { addStep('call', { method: e.target.value }); setOpen(false); } }}>

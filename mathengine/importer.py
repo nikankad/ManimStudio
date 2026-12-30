@@ -1227,6 +1227,8 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None, p
             view["scene"]["above"] = between[i]
         docs.append(view)
     doc = project.with_scenes(shared, docs, at)
+    if base and base.get("folder"):
+        doc["folder"] = base["folder"]  # (where its files are: not said in the code)
     if len(docs) > 1:
         doc["version"] = project.FORMAT_VERSION
     plan = codegen.merged_plan([construct.plan(d) for d in project.scene_docs(doc)])

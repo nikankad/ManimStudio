@@ -23,6 +23,7 @@ export interface AppState {
   path: string | null;
   dirty: boolean;
   selection: Selection;
+  voice: boolean; // the microphone is being recorded
   drawLevel: number; // the height (z) things are drawn at in a turned 3D view
   drawPath: string | null; // the object the curve being drawn is a path for (MoveAlongPath)
   partBox: { object: string; expr: string; box: [number, number, number, number]; whole: [number, number, number, number] } | null; // a part pointed at in Properties (and all of its object), as created: outlined on the canvas
@@ -81,6 +82,7 @@ let state: AppState = {
   doc: emptyDoc(),
   previewDoc: null,
   partBox: null,
+  voice: false,
   drawLevel: 0,
   drawPath: null,
   path: null,
@@ -126,7 +128,7 @@ let state: AppState = {
 };
 
 const listeners = new Set<() => void>();
-const subscribe = (l: () => void) => {
+export const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
 };

@@ -1,4 +1,4 @@
-import type { Catalog, Def, DefInfo, Job, PartsResult, Repeat, RunResult, SceneDoc, Signature, Template } from './types';
+import type { Catalog, Def, DefInfo, Job, PartsResult, Repeat, RunResult, SceneDoc, Signature, Template, SoundInfo } from './types';
 
 export interface FunctionAnalysis {
   ok: boolean;
@@ -111,11 +111,15 @@ export const api = {
   code: (doc: SceneDoc) => post<{ code: string; linemap: Record<string, [LineKind, string]>; spans?: Record<string, CodeSpan[]> }>('/api/code', { doc }),
   importCode: (code: string, base: SceneDoc | null, scene?: string) => post<ImportResult>('/api/import_code', { code, base, scene }),
   exportCode: (doc: SceneDoc, path: string) => post<{ path: string }>('/api/export_code', { doc, path }),
-  render: (doc: SceneDoc, quality: string, output?: string, all = false) => post<Job>('/api/render', { doc, quality, output, all }), // all: every scene, as one video
+  render: (doc: SceneDoc, quality: string, output?: string, all = false, more: { format?: string; at?: number; clear?: boolean } = {}) => post<Job>('/api/render', { doc, quality, output, all, ...more }), // all: every scene, as one video
   job: (id: string) => get<Job>(`/api/render/${id}`),
   reveal: (id: string, how: 'show' | 'open') => post<{ ok: boolean }>('/api/reveal', { id, how }),
   cancelJob: (id: string) => get<Job>(`/api/render/${id}/cancel`),
   mediaUrl: (id: string) => `/media/${id}.mp4?token=${encodeURIComponent(token)}`,
+  sound: (file: string) => post<SoundInfo>('/api/sound', { file }),
+  trimSound: (file: string, start: number, end: number) => post<{ file: string }>('/api/sound/trim', { file, start, end }),
+  recordSound: (data: string) => post<{ file: string }>('/api/sound/record', { data }),
+  soundUrl: (file: string) => `/media/sound?file=${encodeURIComponent(file)}&token=${encodeURIComponent(token)}`,
   initialProject: () => get<{ doc: SceneDoc; path: string | null; home: boolean; missing?: string | null; error?: string | null; imported?: string; notes?: string[]; scenes?: string[]; translated?: boolean; recovery?: Recovery[] }>('/api/project/initial'),
   openProject: (path: string) => post<{ doc: SceneDoc; path: string | null; imported?: string; notes?: string[]; scenes?: string[]; translated?: boolean; recovery?: Recovery[] }>('/api/project/open', { path }),
   saveProject: (path: string, doc: SceneDoc) => post<{ path: string }>('/api/project/save', { path, doc }),

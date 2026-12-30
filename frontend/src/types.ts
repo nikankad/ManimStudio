@@ -219,6 +219,7 @@ export interface ScenePart {
 
 /** A project: the scene being edited (scene, objects, timeline, markers), the video's other scenes, and what they share. */
 export interface SceneDoc {
+  folder?: string; // where the .py file it was opened from is: the files its code names are looked for there
   version: number;
   scene: SceneInfo;
   scenes?: ScenePart[]; // the other scenes, in order (none: the project is one scene)
@@ -372,6 +373,15 @@ export interface Job {
   output?: string | null;
   log?: string;
   error?: RunError;
+}
+
+/** A sound file, as the timeline shows it. */
+export interface SoundInfo {
+  file: string;
+  duration: number;
+  peaks: number[]; // 0–1, 100 a second
+  phrases: [number, number][]; // where something is said
+  whole?: { file: string; from: number; to: number; duration: number }; // the sound it was trimmed from
 }
 
 export type Selection =

@@ -118,9 +118,17 @@ def _warmup() -> None:
 
 def _render(project: str, quality: str, output: str | None, scene: str | None = None) -> int:
     from . import render, runtime
-    from .project import editing, load_project, scene_docs
+    from .project import editing, files_folder, load_project, scene_docs
 
     doc = load_project(project)
+    here = Path(files_folder(doc, project))
+    runtime.folder = str(here)
+    form = Path(output).suffix.lstrip(".").lower() if output else "mp4"
+    if form not in render.FORMS:
+        print(f"error: the output can be {', '.join('.' + f for f in render.FORMS)}", file=sys.stderr)
+        return 1
+    if form == "png" and scene is None:
+        scene = doc["scene"].get("name") or "MainScene"  # (one picture: the scene the project was left on)
     names = [d["scene"].get("name") or "MainScene" for d in scene_docs(doc)]
     if scene is not None:
         if scene not in names:
@@ -136,7 +144,7 @@ def _render(project: str, quality: str, output: str | None, scene: str | None = 
             return 1
         scenes.append((name, check.plays))
     out = output or str(Path(project).with_suffix(".mp4"))
-    job = render.RenderJob(doc, quality, out, str(Path(project).resolve()), scenes=scenes)
+    job = render.RenderJob(doc, quality, out, str(Path(project).resolve()), scenes=scenes, form=form, folder=here)
     job.start()
     while job.state in ("queued", "running"):
         print(f"\r{job.message:<40} {job.progress * 100:5.1f}%", end="", flush=True)
@@ -200,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "render":
             p.add_argument("-q", "--quality", default="project",
                            help="preview | 720p | 1080p | 1440p | 4k | project (use the project's settings)")
-            p.add_argument("-o", "--output")
+            p.add_argument("-o", "--output", help="the file to write: .mp4; .mov or .webm, with a clear background; .gif; or .png, the last picture")
             p.add_argument("-s", "--scene", help="render only this scene (default: every scene, one after another, as one video)")
         args = p.parse_args(argv[1:])
         if cmd == "render":

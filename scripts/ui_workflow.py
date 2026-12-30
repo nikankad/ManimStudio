@@ -12,6 +12,7 @@ an accessibility scenario), SKIP_EXPORT=1 (leave out the scenario that renders a
 import glob
 import json
 import os
+import pathlib
 import re
 import socket
 import subprocess
@@ -3046,7 +3047,118 @@ class Deep(ThreeDScene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, drawn_motion, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def sound_track(b):
+    """Sound on the timeline: its waveform, moving, trimming, cutting, timing animations to speech, recording, export formats"""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from tests.test_sound import speech
+    folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
+    speech(pathlib.Path(folder) / "voice.wav")
+    path = os.path.join(folder, "talk.py")
+    open(path, "w").write("""from manim import *
+
+
+class Talk(Scene):
+    def construct(self):
+        s = Square()
+        self.add_sound("voice.wav")
+        self.play(FadeIn(s), run_time=0.4)
+        self.play(s.animate.shift(RIGHT), run_time=0.5)
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1100)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(10000)
+        pg.evaluate("() => { window.heard = []; const play = Audio.prototype.play; Audio.prototype.play = function () { window.heard.push([this.src, this.currentTime]); return play.call(this); }; }")
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        settled()
+        if pg.get_by_role("button", name="Not now").count():
+            pg.get_by_role("button", name="Not now").click()  # (the tour's card is over the tracks)
+        clip = pg.locator(".sound-clip")
+        toolbar_toggle(pg, "Auto-render").uncheck()  # (so that it plays the quick preview)
+        clip.locator("svg path").wait_for(state="attached")
+        assert "0:00" in clip.get_attribute("aria-label") or "00:00" in clip.get_attribute("aria-label"), clip.get_attribute("aria-label")
+        assert clip.locator("line").count() == 2
+        pg.locator(".tl-header button", has_text="Fit").click()
+
+        def drag(x0, dx, y):
+            pg.mouse.move(x0, y)
+            pg.mouse.down()
+            pg.mouse.move(x0 + dx / 2, y, steps=4)
+            pg.mouse.move(x0 + dx, y, steps=4)
+            pg.mouse.up()
+
+        clip.click()
+        start = saved()
+        insp.get_by_role("button", name="Time the animations to it").click()
+        src = saved()
+        assert re.search(r"add_sound\(\"voice.wav\"\)\n\s+self\.wait\(0\.5\d*\)\n\s+self\.play\(FadeIn\(s\), run_time=0\.4\)\n\s+self\.wait\(0\.[67]\d*\)\n\s+self\.play\(s", src), src
+        undo()
+        assert saved() == start
+
+        box = clip.bounding_box()
+        pps = box["width"] / 3
+        y = box["y"] + box["height"] / 2
+        drag(box["x"] + box["width"] / 2, pps * 0.4, y)
+        assert "time_offset=0.4" in saved(), saved()
+        undo()
+        drag(box["x"] + box["width"] - 3, -pps * 0.7, y)
+        pg.wait_for_function("document.querySelector('.sound-clip').title.includes('.trim-0-')")
+        m = re.search(r"voice\.wav\.trim-0-(2\.\d+)\.wav", saved())
+        assert m and os.path.exists(os.path.join(folder, m.group(0))), saved()
+        # it is heard in the quick preview, and stops with it
+        pg.keyboard.press("Home")
+        pg.wait_for_timeout(200)
+        pg.keyboard.press("Space")
+        pg.wait_for_function("window.heard.length > 0")
+        assert "/media/sound?file=voice.wav" in pg.evaluate("window.heard[0][0]")
+        pg.keyboard.press("Space")
+        clip.click(position={"x": 30, "y": 25})
+        insp.get_by_role("button", name="Use all of it").click()
+        pg.wait_for_function("!document.querySelector('.sound-clip').title.includes('.trim-')")
+        assert saved() == start, saved()
+
+        # cut in two where the playhead is
+        ruler = pg.locator(".tl-lanes .ruler").bounding_box()
+        pg.mouse.click(ruler["x"] + pps, ruler["y"] + 20)
+        clip.click(position={"x": 30, "y": 25})
+        insp.get_by_role("button", name="Cut at the playhead").click()
+        pg.wait_for_function("document.querySelectorAll('.sound-clip').length === 2")
+        assert "time_offset=1" in saved() and saved().count("add_sound") == 2, saved()
+        undo()
+
+        # a voice-over from the microphone
+        pg.keyboard.press("Home")
+        pg.get_by_role("button", name="● Voice").click()
+        pg.get_by_role("button", name="■ Stop").wait_for()
+        pg.wait_for_timeout(1500)
+        pg.get_by_role("button", name="■ Stop").click()
+        pg.wait_for_function("document.querySelectorAll('.sound-clip').length === 2")
+        assert re.search(r'add_sound\(sound_file="sounds/voice-1\.wav"\)', saved()), saved()
+        pg.wait_for_function("document.querySelectorAll('.sound-head').length === 2")  # both at once: two tracks
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+
+        # exported as something else than a video
+        pg.get_by_role("button", name="Export video").first.click()
+        dialog = pg.get_by_role("dialog")
+        dialog.get_by_label("Format").select_option("png")
+        out = os.path.join(folder, "still.png")
+        dialog.locator("input.mono").fill(out)
+        dialog.locator("input.mono").press("Tab")
+        dialog.get_by_role("button", name="Render with manim").click()
+        dialog.get_by_text("Saved").wait_for()
+        assert open(out, "rb").read(4) == b"\x89PNG"
+        dialog.get_by_label("Format").select_option("gif")
+        dialog.locator("select").nth(1).select_option("720p")
+        dialog.get_by_role("button", name=re.compile("Render")).click()
+        out = out.replace(".png", ".gif")
+        dialog.get_by_text("Saved " + out).wait_for(timeout=90000)
+        assert open(out, "rb").read(3) == b"GIF"
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, sound_track, drawn_motion, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:
@@ -3054,7 +3166,7 @@ def main() -> int:
     todo = [s for s in SCENARIOS if (not wanted or s.__name__ in wanted) and not (s is export and os.environ.get("SKIP_EXPORT"))]
     failed = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=CHROMIUM)
+        browser = p.chromium.launch(executable_path=CHROMIUM, args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"])
         for scenario in todo:
             started = time.time()
             try:
