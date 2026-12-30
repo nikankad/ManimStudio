@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { fadeOutRest,
   addAnimation, addObject, docLayout, uid, getState, objectClasses, deleteSelection, duplicateObject, fps, frameSnap, renameObject, sceneBase, selectClips, setState,
-  timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, ensureSignature, setMarker, deleteMarker,
-} from '../store';
+  timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, ensureSignature, setMarker, deleteMarker, openInside } from '../store';
 import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, layout, MARKER_CATEGORIES, markerTime, findStep, groupAnims, literal, newAnim, removeIds, reorder, retime, targetsOf, partSteps, setupRange, ungroup, walk, type AnimRef } from '../timeline';
 import { SoundSection } from './Sound';
 import { EaseCurve } from './EaseCurve';
@@ -225,6 +224,13 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
   // Arguments the construction supplies (a segment's start/end, a brace's mobject…) aren't edited here.
   const controlled = new Set(obj.link && !standsAlone(obj) ? CONTROLLED_ARGS[obj.link.kind] ?? [] : []);
 
+  const ownClass = useStore((s) => new RegExp(`^class ${obj.ctor.replace(/\W/g, '\\$&')}\\(`, 'm').test(moduleCode(s.doc)));
+  const open = () => { // its parameters without a default have the values this one was given
+    const given = Object.fromEntries(Object.entries(obj.args).filter(([k]) => k !== '*'));
+    const free = (sig?.params ?? []).filter((p) => !p.name.startsWith('*') && !(p.name in given));
+    splitTop(obj.args['*'] ?? '').forEach((v, i) => { if (free[i]) given[free[i].name] = v; });
+    void openInside(obj.ctor, given).catch((e) => toast(String(e.message ?? e)));
+  };
   const commitName = (v: string) => {
     if (v === obj.name) return;
     if (!NAME.test(v)) return toast('Name must be a valid Python identifier');
@@ -253,6 +259,7 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
         <span className="muted">=</span>
         <Field value={obj.ctor} onChange={(v) => setObj(obj.id, (o) => { o.ctor = v; delete o.positional; }, 'ctor')} list="me-mobjects" className="mono" ariaLabel="manim class" />
       </div>
+      {ownClass && <button className="ghost small open-inside" title={`Edit what draws a ${obj.ctor}, as a scene of its own: class ${obj.ctor} in the code`} onClick={open}>Open the inside of {obj.ctor}</button>}
       <input type="search" className="field setting-search" placeholder={`Find a setting of ${obj.name}…`} aria-label="Find a setting" value={query}
         onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }} />
       {search ? (

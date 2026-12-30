@@ -23,6 +23,7 @@ export interface AppState {
   path: string | null;
   dirty: boolean;
   selection: Selection;
+  inside: Inside[]; // classes of the project's own opened like scenes, each from the one before it
   voice: boolean; // the microphone is being recorded
   drawLevel: number; // the height (z) things are drawn at in a turned 3D view
   drawPath: string | null; // the object the curve being drawn is a path for (MoveAlongPath)
@@ -82,6 +83,7 @@ let state: AppState = {
   doc: emptyDoc(),
   previewDoc: null,
   partBox: null,
+  inside: [],
   voice: false,
   drawLevel: 0,
   drawPath: null,
@@ -244,6 +246,37 @@ export function moduleCode(doc: SceneDoc): string {
   return [doc.header.trimEnd(), ...parts.map((s) => (s.above ?? '').replace(/^\n+|\n+$/g, ''))].filter((x) => x.trim()).join('\n\n');
 }
 
+/** What the editor goes back to from inside a class: `doc` is the project's, or the class's it was opened from. */
+export interface Inside { name: string; doc: SceneDoc; drawn: SceneDoc; past: SceneDoc[]; future: SceneDoc[]; time: number; selection: Selection | null; dirty: boolean }
+
+const swap = (patch: Partial<AppState>) => {
+  cancelAnimationFrame(playRaf);
+  epoch++;
+  setState({ range: { in: null, out: null }, playing: false, playingRange: false, video: null, showVideo: false, timeline: null, frame: null, frameAt: null, frameFailed: null, ...patch });
+};
+
+/** Open the inside of a class of the project's own (mathengine/drawing.py): what draws it, as a scene. */
+export async function openInside(name: string, given: Record<string, string> = {}) {
+  const from = state.doc;
+  const { doc } = await api.enterDrawing(from, name, given);
+  if (state.doc !== from) return;
+  doc.markers ??= [];
+  doc.constructions ??= [];
+  const { past, future, time, selection, dirty, inside } = state;
+  swap({ doc, past: [], future: [], selection: null, time: 0, inside: [...inside, { name, doc: from, drawn: doc, past, future, time, selection, dirty }] });
+}
+
+/** Back out of the class: what was drawn becomes its code (`keep`), as one step to undo; else nothing changes. */
+export async function closeInside(keep = true) {
+  const at = state.inside[state.inside.length - 1];
+  if (!at) return;
+  const inner = state.doc;
+  const changed = keep && inner !== at.drawn;
+  const doc = changed ? (await api.leaveDrawing(at.doc, at.name, inner)).doc : at.doc;
+  if (state.doc !== inner) return;
+  swap({ doc, past: changed ? [...at.past.slice(-199), at.doc] : at.past, future: changed ? [] : at.future, time: at.time, selection: at.selection, dirty: at.dirty || changed, inside: state.inside.slice(0, -1) });
+}
+
 /** Open a document as the current project. `recoverId` is a copy of unsaved work being restored: it stays unsaved. */
 export function loadDoc(doc: SceneDoc, path: string | null, recoverId?: string) {
   doc.markers ??= [];
@@ -257,7 +290,7 @@ export function loadDoc(doc: SceneDoc, path: string | null, recoverId?: string) 
   epoch++; // answers still on their way for the project open before are dropped
   opened++;
   playheads = new Map();
-  setState({ range: { in: null, out: null }, playingRange: false, video: null, showVideo: false,  doc, path, dirty: !!recoverId, past: [], future: [], selection: null, time: 0, timeline: null, frame: null, frameAt: null, frameFailed: null, home: false, hasProject: true });
+  setState({ range: { in: null, out: null }, playingRange: false, video: null, showVideo: false,  doc, path, dirty: !!recoverId, past: [], future: [], selection: null, time: 0, timeline: null, frame: null, frameAt: null, frameFailed: null, home: false, hasProject: true, inside: [] });
 }
 
 // ---------------------------------------------------------------- unsaved-work recovery
@@ -282,7 +315,8 @@ function syncRecovery() {
   if (dirty && hasProject) {
     recoveryTimer ??= setTimeout(() => {
       recoveryTimer = null;
-      const { dirty: d, hasProject: h, path, doc } = state;
+      const { dirty: d, hasProject: h, path, inside } = state;
+      const doc = inside[0]?.doc ?? state.doc; // (the project, not the class open in it)
       if (!d || !h) return;
       recoveryTouched = true;
       const id = recoveryId;

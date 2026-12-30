@@ -25,6 +25,7 @@ from contextlib import contextmanager
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # (for the tests' own helpers)
 CHROMIUM = os.environ.get("CHROMIUM") or None
 
 
@@ -3049,7 +3050,6 @@ class Deep(ThreeDScene):
 
 def sound_track(b):
     """Sound on the timeline: its waveform, moving, trimming, cutting, timing animations to speech, recording, export formats"""
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from tests.test_sound import speech
     folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
     speech(pathlib.Path(folder) / "voice.wav")
@@ -3158,7 +3158,51 @@ class Talk(Scene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, sound_track, drawn_motion, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def own_class(b):
+    """A class of your own opens like a scene, is edited on the canvas and in the panel, and goes back into its code"""
+    from tests.test_drawing import SRC
+    folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
+    path = os.path.join(folder, "pi.py")
+    open(path, "w").write(SRC)
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1100)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(10000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        settled()
+        start = saved()
+        assert start == SRC, start
+        pick("pi")
+        insp.get_by_role("button", name="Open the inside of Pi").click()
+        bar = pg.get_by_role("group", name="Inside Pi")
+        bar.wait_for()
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert "class Inside(_Stage):" in saved() and "size = 1" not in saved(), saved()
+        pick("self.body")
+        insp.locator(".param", has_text="radius").first.locator("input").fill("size / 2")
+        pg.keyboard.press("Tab")
+        assert "self.body = Circle(radius=size / 2, color=color)" in saved(), saved()
+        bar.get_by_role("button", name="Done").click()
+        pg.get_by_role("tab", name="Main").wait_for()
+        assert saved() == SRC.replace("radius=size,", "radius=size / 2,"), saved()
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        undo()
+        assert saved() == SRC, saved()
+        # looked at and left as it was
+        pick("pi")
+        insp.get_by_role("button", name="Open the inside of Pi").click()
+        pick("self.eye")
+        pg.keyboard.press("Delete")
+        pg.wait_for_timeout(200)
+        bar.get_by_role("button", name="Discard").click()
+        pg.get_by_role("tab", name="Main").wait_for()
+        assert saved() == SRC, saved()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, own_class, sound_track, drawn_motion, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

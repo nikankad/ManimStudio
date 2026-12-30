@@ -4,8 +4,7 @@ import { forgetSounds } from '../sound';
 import { api, askPath } from '../api';
 import {
   addMarker, clearRange, playRange, setRangePoint, commitTransform, copyClips, cutClips, deleteSelection, docKey, previewFresh, renderPreview, duplicateObjects, editPoints, fps, frameSnap, getState, isOwnRecovery, loadDoc, selectedObjectIds,
-  pasteClips, projectEpoch, redo, sequenceEnd, setPlaying, setState, timecode, toast, toggleDisabled, undo, updateDoc, useStore,
-} from '../store';
+  pasteClips, projectEpoch, redo, sequenceEnd, setPlaying, setState, timecode, toast, toggleDisabled, undo, updateDoc, useStore, closeInside } from '../store';
 import { renameScene, sceneAt, sceneParts, stepScene } from '../scenes';
 import { noteTry } from './TryThis';
 import { zoomBy, zoomToFit } from './Timeline';
@@ -37,6 +36,7 @@ export function saveProject(saveAs = false): Promise<void> {
 
 async function saveCurrentProject(saveAs: boolean, opened: number) {
   if (projectEpoch() !== opened) return;
+  while (getState().inside.length) await closeInside(); // (the project is what is saved)
   const s = getState();
   let path = s.path;
   const suggested = `${s.doc.scene.name.replace(/Scene$/, '') || 'scene'}.manimstudio`;

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { setState, toast, useStore } from '../store';
+import { closeInside, setState, toast, useStore } from '../store';
 import { addScene, deleteScene, duplicateScene, moveScene, renameScene, sceneAt, sceneParts, switchScene } from '../scenes';
 
 /** The video's scenes, in order, as the timeline's tabs: click one to edit it. */
 export function SceneTabs() {
   const doc = useStore((s) => s.doc);
+  const inside = useStore((s) => s.inside);
   const parts = sceneParts(doc);
   const at = sceneAt(doc);
   const [naming, setNaming] = useState<number | null>(null);
@@ -52,6 +53,16 @@ export function SceneTabs() {
     <button className="menu-item" role="menuitem" disabled={off} onClick={() => { setMenu(null); fn(); }}>{label}</button>
   );
 
+  if (inside.length) {
+    const back = (keep: boolean) => void closeInside(keep).catch((e) => toast(String(e.message ?? e)));
+    return (
+      <div className="seq-tabs inside-bar" role="group" aria-label={`Inside ${inside[inside.length - 1].name}`}>
+        <span>Inside {inside.map((x, i) => <span key={i}>{i > 0 && ' › '}<b className="mono">{x.name}</b></span>)}: what draws it, wherever it is used</span>
+        <button className="primary small" title={`Back, with these changes in class ${inside[inside.length - 1].name}`} onClick={() => back(true)}>Done</button>
+        <button className="ghost small" title="Back, and leave the class as it was" onClick={() => back(false)}>Discard</button>
+      </div>
+    );
+  }
   return (
     <div className="seq-tabs">
       <div className="seq-list" ref={box} role="tablist" aria-label="Scenes">

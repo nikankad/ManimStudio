@@ -116,6 +116,8 @@ export const api = {
   reveal: (id: string, how: 'show' | 'open') => post<{ ok: boolean }>('/api/reveal', { id, how }),
   cancelJob: (id: string) => get<Job>(`/api/render/${id}/cancel`),
   mediaUrl: (id: string) => `/media/${id}.mp4?token=${encodeURIComponent(token)}`,
+  enterDrawing: (doc: SceneDoc, name: string, given: Record<string, string>) => post<{ doc: SceneDoc }>('/api/drawing/enter', { doc, name, given }),
+  leaveDrawing: (doc: SceneDoc, name: string, inner: SceneDoc) => post<{ doc: SceneDoc }>('/api/drawing/leave', { doc, name, inner }),
   sound: (file: string) => post<SoundInfo>('/api/sound', { file }),
   trimSound: (file: string, start: number, end: number) => post<{ file: string }>('/api/sound/trim', { file, start, end }),
   recordSound: (data: string) => post<{ file: string }>('/api/sound/record', { data }),

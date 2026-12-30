@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import catalog, codegen, defs, importer, mathexpr, opener, parts, prefs, recent, recovery, render, runtime, samples, sound, starters, tex, version
+from . import catalog, codegen, defs, drawing, importer, mathexpr, opener, parts, prefs, recent, recovery, render, runtime, samples, sound, starters, tex, version
 from .project import ProjectError, editing, files_folder, load_project, new_project, resolve_project_path, save_project, scene_docs, upgrade_template
 
 LIBRARY_PATH = Path.home() / ".mathengine" / "constructions.json"
@@ -138,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             ("GET", "/api/prefs"): self.api_prefs,
             ("POST", "/api/prefs"): self.api_set_pref,
             ("POST", "/api/reveal"): self.api_reveal,
+            ("POST", "/api/drawing/enter"): self.api_drawing_enter,
+            ("POST", "/api/drawing/leave"): self.api_drawing_leave,
             ("POST", "/api/sound"): self.api_sound,
             ("POST", "/api/sound/trim"): self.api_sound_trim,
             ("POST", "/api/sound/record"): self.api_sound_record,
@@ -170,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
         except Exception as exc:  # report backend bugs to the UI instead of dropping the connection
             # A message meant for the person (a bad project file, a refused value) goes as it is; anything else names its type.
-            plain = type(exc) is ValueError or isinstance(exc, ProjectError)
+            plain = type(exc) is ValueError or isinstance(exc, (ProjectError, drawing.CantOpen, importer.CodeError))
             self._json({"error": str(exc) if plain else f"{type(exc).__name__}: {exc}"}, 500)
 
     # ---- static & media -------------------------------------------------
@@ -297,6 +299,15 @@ class Handler(BaseHTTPRequestHandler):
         except importer.CodeError as exc:
             return {"ok": False, "error": exc.message, "line": exc.line}
         return {"ok": True, "doc": res.doc, "scenes": res.scenes, "notes": res.notes, "translated": res.translated}
+
+    def api_drawing_enter(self, _q: dict, body: dict) -> dict:
+        """The inside of a class of the project's own, as a scene."""
+        with self.app.manim_lock:
+            return {"doc": drawing.enter(body["doc"], str(body["name"]), body.get("given"))}
+
+    def api_drawing_leave(self, _q: dict, body: dict) -> dict:
+        with self.app.manim_lock:
+            return {"doc": drawing.leave(body["doc"], str(body["name"]), body["inner"])}
 
     def _folder(self) -> Path | None:
         """The project's folder: files its code names are looked for there."""
