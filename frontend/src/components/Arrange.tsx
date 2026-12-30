@@ -4,10 +4,14 @@
 import { align, arrange, combinable, combine, distribute, group, placeNext, ungroup, type Combine, type Edge, type Layout, type Side } from '../arrange';
 import { cameraAt, is3D, moveCamera, setCamera, turnCamera, type Angle } from '../camera';
 import { arrangerOf, membersOf } from '../construct';
-import { leaveTrail, MOTIONS, readMotion, removeMotion, selectMotion, setMotion, startMotion, stopMotion, type MotionField } from '../motion';
+import { readFunction, writeDef, type Fn } from '../functions';
+import { leaveTrail, motionCalls, MOTIONS, readCall, readMotion, removeMotion, selectMotion, setMotion, setUpdater, startMotion, stopMotion, type MotionField } from '../motion';
+import { formatChain, parseChain, type Call } from '../pyparse';
 import { docLayout, params, selectObjects, timecode, updateDoc, useStore } from '../store';
 import { rules, type Rule } from '../timeline';
 import type { SceneDoc, SceneObject } from '../types';
+import { ChainEditor, useChainClass } from './Arguments';
+import { CodeArea } from './CodeArea';
 import { ScrubNumber } from './ParamField';
 import { Tip } from './Tip';
 
@@ -74,6 +78,49 @@ function MotionValue({ f, value, names, trackers, onChange }: { f: MotionField; 
   );
 }
 
+/** An updater that does several things, or something no motion has a name for: each method it calls every frame. */
+function UpdaterCard({ r, fn, obj, names, trackers, end, can }: { r: Rule; fn: Fn; obj: SceneObject; names: string[]; trackers: string[]; end: number; can: (id: string) => boolean }) {
+  const cls = useChainClass(obj.name);
+  const all = fn.chains!;
+  const count = all.flat().length;
+  const put = (i: number, k: number, calls: Call[]) => setUpdater(r, fn, { chains: all.map((c, a) => (a === i ? [...c.slice(0, k), ...calls, ...c.slice(k + 1)] : c)).filter((c) => c.length) });
+  const add = (id: string) => {
+    const m = MOTIONS.find((x) => x.id === id);
+    if (!m) return;
+    const { calls, params } = motionCalls(m, Object.fromEntries(m.fields.map((f) => [f.id, f.start || (f.kind === 'tracker' ? trackers[0] : names[0])])), fn);
+    setUpdater(r, fn, { params, chains: [...all, calls] });
+  };
+  return (
+    <div className="motion-card" data-motion="several">
+      <div className="call-head">
+        <button className="ghost made-open" title="Go to where it starts" onClick={() => selectMotion(r)}><b>{fn.at === 'lambda' ? 'Every frame' : r.code}</b> <span className="muted small">{timecode(r.start)} → {r.end >= end - 1e-6 ? 'end' : timecode(r.end)}</span></button>
+        <button className="x-btn" title="Remove" aria-label="Remove this motion" onClick={() => removeMotion(r)}>×</button>
+      </div>
+      {all.map((calls, i) => calls.map((c, k) => {
+        const got = readCall(c, fn);
+        return (
+          <div key={`${i}.${k}`} className="value-item">
+            {got ? (
+              <>
+                <div className="call-head"><b className="small">{got.motion.label}</b><span className="spacer" />{count > 1 && <button className="x-btn" title="Remove" aria-label={`Remove ${got.motion.label}`} onClick={() => put(i, k, [])}>×</button>}</div>
+                {got.motion.fields.map((f) => (
+                  <div key={f.id} className="fx-row"><span>{f.label}</span>
+                    <MotionValue f={f} value={got.values[f.id]} names={names} trackers={trackers} onChange={(v) => put(i, k, motionCalls(got.motion, { ...got.values, [f.id]: v }, fn).calls)} />
+                  </div>
+                ))}
+              </>
+            ) : <ChainEditor title={`${c.name}, every frame`} cls={cls} chain={formatChain([c])} placeholder="" onChange={(v) => { const next = parseChain(v); if (next && (next.length || count > 1)) put(i, k, next); }} />}
+          </div>
+        );
+      }))}
+      <select className="inline" aria-label="Also, every frame" value="" onChange={(e) => add(e.target.value)}>
+        <option value="">+ and also</option>
+        {MOTIONS.map((m) => <option key={m.id} value={m.id} disabled={!can(m.id)} title={m.hint}>{m.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
 /** What an object does on every frame: spins, drifts, follows; each an updater from where the playhead was. */
 export function MotionSection({ obj }: { obj: SceneObject }) {
   const doc = useStore((s) => s.doc);
@@ -91,6 +138,8 @@ export function MotionSection({ obj }: { obj: SceneObject }) {
   const can = (id: string) => MOTIONS.find((m) => m.id === id)!.fields.every((f) => (f.kind === 'tracker' ? trackers.length : f.kind === 'object' ? names.length : true));
   const card = (r: Rule) => {
     const got = readMotion(r.code);
+    const fn = got ? null : readFunction(r.code, doc);
+    if (fn?.chains) return <UpdaterCard key={r.id} r={r} fn={fn} obj={obj} names={names} trackers={trackers} end={lay.end} can={can} />;
     return (
       <div key={r.id} className="motion-card" data-motion={got?.motion.id ?? 'code'}>
         <div className="call-head">
@@ -101,7 +150,7 @@ export function MotionSection({ obj }: { obj: SceneObject }) {
           <div key={f.id} className="fx-row"><span>{f.label}</span>
             <MotionValue f={f} value={got.values[f.id]} names={names} trackers={trackers} onChange={(v) => setMotion(r, got.motion.code({ ...got.values, [f.id]: v }))} />
           </div>
-        )) : <code className="small">{r.code}</code>}
+        )) : fn && fn.at !== 'lambda' ? <CodeArea value={fn.code} minLines={3} onChange={(v) => updateDoc((d) => writeDef(d, r.code.trim(), fn, v), `motion:${r.id}`)} /> : <code className="small">{r.code}</code>}
       </div>
     );
   };

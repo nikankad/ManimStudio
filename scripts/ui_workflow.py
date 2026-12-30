@@ -2663,7 +2663,76 @@ class Held(Scene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def every_frame(b):
+    """What runs every frame, however it is written: a function with several rules, a lambda with a chain, a shape drawn again"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "frames.py")
+    open(path, "w").write("""from manim import *
+
+
+class Frames(Scene):
+    def construct(self):
+        d = Square()
+        e = Dot(2 * UP)
+
+        def up(m, dt):
+            m.rotate(45 * DEGREES * dt)  # round and round
+            m.shift(dt * RIGHT)
+        d.add_updater(up)
+        e.add_updater(lambda m: m.set_opacity(0.5).next_to(d, UP))
+        line = always_redraw(lambda: Line(ORIGIN, d.get_center(), color=RED))
+
+        def name():
+            return Text("d", font_size=30).next_to(d, DOWN)
+        label = always_redraw(name)
+        self.add(d, e, line, label)
+        self.wait(2)
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        start = saved()
+        settled()
+
+        pick("d")
+        card = insp.locator('.motion-card[data-motion="several"]')
+        card.locator(".fx-row", has_text="Speed").locator(".scrub").click()
+        card.locator(".scrub-edit").fill("90")
+        card.locator(".scrub-edit").press("Enter")
+        src = saved()
+        assert "            m.rotate(90 * DEGREES * dt)  # round and round\n            m.shift(dt * RIGHT)\n" in src, src
+        card.get_by_label("Also, every frame").select_option("grow")
+        src = saved()
+        assert "            m.shift(dt * RIGHT)\n            m.scale(1 + 0.1 * dt)\n" in src, src
+
+        pick("e")
+        insp.locator(".motion-card").get_by_label("Side", exact=True).select_option("DOWN")
+        src = saved()
+        assert "e.add_updater(lambda m: m.set_opacity(0.5).next_to(d, DOWN))" in src, src
+
+        pick("line")
+        redrawn = insp.locator(".redrawn")
+        redrawn.locator(".made-open").first.click()
+        redrawn.locator('.look[data-look="color"] input.field').first.fill("BLUE")
+        src = saved()
+        assert "line = always_redraw(lambda: Line(ORIGIN, d.get_center(), color=BLUE))" in src, src
+        pick("label")
+        redrawn.locator(".made-open").first.click()
+        redrawn.locator(".param", has_text="font_size").locator("input").first.fill("60")
+        src = saved()
+        assert '            return Text("d", font_size=60).next_to(d, DOWN)' in src, src
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        for _ in range(12):
+            if saved() == start:
+                break
+            undo()
+        assert saved() == start, saved()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

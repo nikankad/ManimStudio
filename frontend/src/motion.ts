@@ -5,6 +5,8 @@
 import { uid, updateDoc, placeStepAt, getState, selectClips, frameSnap, setState, addShape } from './store';
 import type { Rule } from './timeline';
 import type { SceneDoc } from './types';
+import { type Fn, writeDef } from './functions';
+import { type Call, formatChain, parseChain, renameIdentifiers } from './pyparse';
 
 export type FieldKind = 'number' | 'point' | 'object' | 'tracker' | 'side';
 export interface MotionField { id: string; label: string; kind: FieldKind; start: string; unit?: string; step?: number }
@@ -83,6 +85,26 @@ export function readMotion(code: string): { motion: Motion; values: Record<strin
     return { motion, values: Object.fromEntries(motion.fields.map((f, i) => [f.id, got[i]])) };
   }
   return null;
+}
+
+/** One method an updater calls every frame, when it is one of the motions above. */
+export function readCall(call: Call, fn: Fn): { motion: Motion; values: Record<string, string> } | null {
+  const body = `${fn.params[0]}${formatChain([call])}`;
+  return readMotion(`lambda ${fn.params[0]}: ${body}`) ?? readMotion(`lambda ${fn.params[0]}, ${fn.params[1] ?? 'dt'}: ${body}`);
+}
+
+/** The methods of a motion as an updater calls them, under the names of its own parameters. */
+export function motionCalls(m: Motion, values: Record<string, string>, fn: Fn): { calls: Call[]; params: string[] } {
+  const [, args, body] = m.code(values).match(/^lambda ([^:]*): m([\s\S]*)$/)!;
+  const params = args.includes('dt') && fn.params.length < 2 ? [...fn.params, 'dt'] : fn.params;
+  return { calls: parseChain(renameIdentifiers(body, new Map([['m', fn.params[0]], ['dt', params[1] ?? 'dt']]))) ?? [], params };
+}
+
+/** Change what an updater does: in its lambda, or in the function it names. */
+export function setUpdater(r: Rule, fn: Fn, next: Parameters<Fn['write']>[0]) {
+  const code = fn.write(next);
+  if (fn.at === 'lambda') return setMotion(r, code);
+  updateDoc((d) => writeDef(d, r.code.trim(), fn, code), `motion:${r.id}`);
 }
 
 /** Start a motion of `name` at the playhead. */

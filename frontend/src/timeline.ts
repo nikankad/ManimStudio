@@ -350,7 +350,7 @@ export function rules(doc: SceneDoc, lay: Layout): Rule[] {
   for (const o of doc.objects) objectsAfter.set(o.after ?? '', [...(objectsAfter.get(o.after ?? '') ?? []), o]);
   const objectRules = (list: SceneDoc['objects'] | undefined) => {
     for (const o of list ?? []) {
-      if (o.ctor === 'always_redraw' || o.ctor === 'always') begin({ id: o.id, object: true, name: o.name, what: o.ctor, code: o.args['*'] ?? '', start: shown(o.name, made(o)) });
+      if (o.ctor === 'always_redraw' || o.ctor === 'always') begin({ id: o.id, object: true, name: o.name, what: o.ctor, code: o.args.func ?? o.args['*'] ?? '', start: shown(o.name, made(o)) });
       else if (ADDS.test(o.chain ?? '')) begin({ id: o.id, object: true, name: o.name, what: '.add_updater(…)', code: given(o.chain ?? ''), start: shown(o.name, made(o)) });
     }
   };

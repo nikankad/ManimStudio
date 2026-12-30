@@ -10,6 +10,7 @@ import { CodeArea } from './CodeArea';
 import { animLabel, markerWhere, stepLabel } from './Timeline';
 import { evalNumber, formatChain, NAME, parseChain, splitTop } from '../pyparse';
 import { ValueEditor } from './Value';
+import { readFunction, writeDef } from '../functions';
 import { readLook, readTilt, writeLook, writeTilt, type LookKey, type Styled, type Tilt } from '../look';
 import { useParts } from '../parts';
 import type { Anim, Args, Marker, Param, SceneDoc, SceneObject, Signature, Step } from '../types';
@@ -230,7 +231,7 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
   };
   const center = obj.pos ?? info?.center ?? null;
   const deep = /ThreeD|ThreeDimensional/.test(base) || !!obj.pos?.[2] || readTilt(obj, 'RIGHT') !== undefined || readTilt(obj, 'UP') !== undefined; // 3D: it can go in and out, and turn any way
-  const argParams = (sig?.params ?? []).filter((p) => !(drawable && styled(p.name, isVector)) && !controlled.has(p.name));
+  const argParams = (sig?.params ?? []).filter((p) => !(obj.ctor === 'always_redraw' && p.name === 'func') && !(drawable && styled(p.name, isVector)) && !controlled.has(p.name));
   const args = Object.fromEntries(Object.entries(obj.args).filter(([k]) => !(drawable && styled(k, isVector)) && !controlled.has(k)));
   const setArgOf = (k: string, v: string) => setObj(obj.id, (o) => setArg(o.args, k, v), 'arg:' + k);
   const setPos = (i: 0 | 1 | 2, v: number) =>
@@ -263,6 +264,7 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
       {obj.ctor === 'ValueTracker' && <ParamSection obj={obj} />}
       {isEquation && <EquationSection obj={obj} />}
       <GeometrySection obj={obj} />
+      <RedrawnSection obj={obj} />
 
       {!isEquation && obj.link?.kind !== 'text' && (content !== null || (TEXT_CTORS.has(obj.ctor) && !obj.args['*'])) && (
         <section>
@@ -287,7 +289,7 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
 
       {drawable && <LookSection {...look} vector={isVector} note={<DeadArguments h={obj} cls={obj.ctor} styleByMethod={byMethod} edit={editLook} />} />}
 
-      <ArgsEditor params={argParams} args={args} hideStar={content !== null || (isEquation && !!obj.eq?.parts?.length)} onChange={setArgOf} />
+      <ArgsEditor params={argParams} args={args} hideStar={obj.ctor === 'always_redraw' || content !== null || (isEquation && !!obj.eq?.parts?.length)} onChange={setArgOf} />
 
       <ChainEditor title="Method chain" cls={chainCls} chain={obj.chain} placeholder=".set_fill(BLUE, opacity=0.5)" onChange={(v) => setObj(obj.id, (o) => void (o.chain = v), 'chain')} />
 
@@ -330,6 +332,29 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
       </>}
     </div>
     </Owner.Provider>
+  );
+}
+
+/** `line = always_redraw(lambda: Line(a.get_center(), b.get_center()))`: the shape it draws, with that shape's settings. */
+function RedrawnSection({ obj }: { obj: SceneObject }) {
+  const doc = useStore((s) => s.doc);
+  if (obj.ctor !== 'always_redraw') return null;
+  const key = obj.args.func !== undefined ? 'func' : '*';
+  const code = obj.args[key] ?? '';
+  const fn = readFunction(code, doc);
+  const put = (result: string) => {
+    if (!result.trim() || !fn) return;
+    const next = fn.write({ result });
+    if (fn.at === 'lambda') setObj(obj.id, (o) => void (o.args[key] = next), 'redrawn');
+    else updateDoc((d) => writeDef(d, code.trim(), fn, next), `redrawn:${obj.id}`);
+  };
+  return (
+    <section className="redrawn">
+      <h4><Tip tip={{ title: 'Drawn every frame', text: 'It is made again on every frame, so it follows whatever its settings name.', notes: ['In the code: always_redraw(lambda: …)', 'Style it here: a change made to it later would be drawn over'] }}>Drawn every frame</Tip></h4>
+      {fn?.result ? <ValueEditor value={fn.result} label="What is drawn" onChange={put} />
+        : fn && fn.at !== 'lambda' ? <CodeArea value={fn.code} minLines={3} onChange={(v) => updateDoc((d) => writeDef(d, code.trim(), fn, v), `redrawn:${obj.id}`)} />
+        : <Field multiline className="mono" value={code} ariaLabel="What draws it" onChange={(v) => setObj(obj.id, (o) => void (o.args[key] = v), 'redrawn')} />}
+    </section>
   );
 }
 
