@@ -66,6 +66,24 @@ def get_directories():
     return collections.defaultdict(lambda: ".", output="media")
 
 
+class TransformMatchingPairs(TransformMatchingShapes):
+    """The parts said to match become each other, whatever they look like; the rest is matched by shape."""
+
+    def __init__(self, mobject, target_mobject, matched_keys=(), key_map=None, matched_pairs=(), **kwargs):
+        self.said = {}
+        pairs = list(matched_pairs)
+        for a, b in [*((key, key) for key in matched_keys), *(key_map or {}).items()]:
+            pairs += zip(tex_parts(mobject, a), tex_parts(target_mobject, b))
+        for n, pair in enumerate(pairs):
+            sides = [[p for p in side.family_members_with_points() if id(p) not in self.said] for side in pair]
+            if all(sides):
+                self.said.update((id(p), ("pair", n)) for side in sides for p in side)
+        super().__init__(mobject, target_mobject, **kwargs)
+
+    def get_mobject_key(self, mobject):
+        return self.said.get(id(mobject)) or TransformMatchingShapes.get_mobject_key(mobject)
+
+
 class _Settings(dict):
     """ManimGL's settings, by attribute; what isn't there is empty."""
 

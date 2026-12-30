@@ -24,6 +24,7 @@ from __future__ import annotations
 import ast
 import builtins
 import functools
+import itertools
 import importlib.util
 import inspect
 import re
@@ -1717,12 +1718,42 @@ class _Translator:
             while isinstance(a, ast.Call) and isinstance(a.func, ast.Attribute):
                 a = a.func.value
             return isinstance(a, ast.Name) and a.id in self.old_tex
-        if any(k.arg in ("key_map", "matched_keys", "matched_pairs") for k in node.keywords):
-            self.lose("The pairs given to TransformMatchingTex / TransformMatchingStrings are left out: shapes are matched instead")
+        said = [(k.arg, self.t(k.value)) for k in node.keywords if k.arg in ("key_map", "matched_keys", "matched_pairs")]
+        if said:
+            self.helpers.update(("TransformMatchingPairs", "tex_parts"))
+            return "TransformMatchingPairs", args, [*said, *kw]
         whole = len(node.args) >= 2 and all(parts(a) for a in node.args[:2])
         return "TransformMatchingTex" if whole else "TransformMatchingShapes", args, kw
 
     c_TransformMatchingStrings = c_TransformMatchingTex
+
+    def c_TransformMatchingShapes(self, node, args, kw):
+        said = [k for k in node.keywords if k.arg == "matched_pairs"]
+        return self.c_TransformMatchingTex(node, args, kw) if said else None
+
+    def c_Text(self, node, args, kw):
+        """Words to colour may overlap in ManimGL (the shorter one shows); manim wants each letter named once, so
+        overlapping ones become letters by number, ``t2c={"[0:3]": BLUE}``."""
+        text = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+        colors = next((k.value for k in node.keywords if k.arg == "t2c"), None)
+        if not isinstance(text, str) or not isinstance(colors, ast.Dict) or not all(isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value for k in colors.keys):
+            return None
+        words = [k.value for k in colors.keys]
+        if not any(a != b and a in b and b in text for a in words for b in words):
+            return None
+        paint: list[str | None] = [None] * len(text)
+        for word, color in sorted(zip(words, colors.values), key=lambda p: -len(p[0])):
+            at = text.find(word)
+            while at >= 0:
+                paint[at: at + len(word)] = [self.t(color)] * len(word)
+                at = text.find(word, at + len(word))
+        runs, at = [], 0
+        for color, run in itertools.groupby(paint):
+            n = len(list(run))
+            if color:
+                runs.append(f'"[{at}:{at + n}]": {color}')
+            at += n
+        return "Text", args, [(k, "{" + ", ".join(runs) + "}" if k == "t2c" else v) for k, v in kw]
 
     # ---- methods
     def method(self, f: ast.Attribute, node: ast.Call) -> str | None:

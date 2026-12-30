@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mathengine import codegen, importer, manimgl, tex
+from mathengine import codegen, importer, manimgl, runtime, tex
 
 CORPUS = Path(__file__).parent.parent / "scripts" / "fidelity_corpus" / "manimgl"
 
@@ -49,6 +49,37 @@ class S(Scene):
     for want in ["# Keep this comment", "MathTex(", "Create(Circle())", "MovingCameraScene"]:
         assert want in out, want
     assert "ShowCreation" not in out
+
+
+def test_pairs_said_to_match_become_each_other():
+    code = scene("""
+a = Tex(R"x^2 + y", isolate=["x"])
+b = Tex(R"2 z + w", isolate=["z"])
+self.add(a)
+self.play(TransformMatchingTex(a, b, key_map={"x": "z"}, run_time=1))
+self.play(TransformMatchingStrings(b, a, matched_pairs=[(b["w"], a["y"])], matched_keys=["+"]))
+""")
+    res = importer.import_code(code)
+    out = codegen.generate(res.doc, latex=True).source
+    assert 'TransformMatchingPairs(a, b, key_map={"x": "z"}, run_time=1)' in out, out
+    assert "class TransformMatchingPairs" in out and "def tex_parts" in out and not any("pairs" in n for n in res.notes)
+    ns = {}
+    exec(out.replace("self.play(", "self.kept.append("), ns)
+    from manim import tempconfig
+    with tempconfig({"dry_run": True}):
+        s = ns["S"]()
+        s.kept = []
+        s.construct()
+    one = s.kept[0].animations[0]  # what becomes what
+    assert len(one.mobject) == len(one.target_mobject) == 2  # x -> z, and the plus sign
+    assert runtime.run(res.doc, None, render=False).error is None
+
+
+def test_words_that_overlap_are_coloured():
+    res = importer.import_code(scene('t = Text("inside TexText", t2c={"Text": BLUE, "TexText": RED, "in": GREEN})\nself.add(t)'))
+    out = codegen.generate(res.doc, latex=True).source
+    assert 't2c={"[0:2]": GREEN, "[7:10]": RED, "[10:14]": BLUE}' in out, out
+    assert runtime.run(res.doc, None, render=False).error is None
 
 
 def scene(body: str) -> str:

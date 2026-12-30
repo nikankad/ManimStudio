@@ -1,5 +1,5 @@
 # Checks every pull request: the Python tests (which also run the frontend's timeline and
-# keyframe operations under node) and the frontend's type check and build.
+# keyframe operations under node), the frontend's type check and build, and the editor in a browser.
 name: CI
 
 on:
@@ -34,3 +34,42 @@ jobs:
         run: npm ci && npm run build
       - run: pip install ".[dev]"
       - run: pytest -q
+
+  # The editor itself, in a browser: scripts/ui_workflow.py's scenarios, a quarter on each machine. A failed one
+  # leaves a picture of where it stopped.
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: System libraries and LaTeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcairo2-dev libpango1.0-dev pkg-config ffmpeg \
+            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended dvisvgm cm-super-minimal
+      - name: Frontend
+        working-directory: frontend
+        run: npm ci && npm run build
+      - run: pip install ".[dev]" playwright && playwright install --with-deps chromium
+      - name: Accessibility checker
+        run: npm pack axe-core && mkdir axe && tar -xzf axe-core-*.tgz -C axe
+      - name: Scenarios
+        run: mkdir shots && python scripts/ui_workflow.py --part ${{ matrix.part }}/4
+        env:
+          AXE_JS: ${{ github.workspace }}/axe/package/axe.min.js
+          SHOTS: ${{ github.workspace }}/shots
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: shots-${{ matrix.part }}
+          path: shots
+          if-no-files-found: ignore

@@ -3207,7 +3207,14 @@ SCENARIOS = [held_values, own_class, sound_track, drawn_motion, by_hand, moving_
 
 def main() -> int:
     wanted = sys.argv[1:]
+    part = None
+    if "--part" in wanted:  # --part 2/4: the second quarter of the scenarios
+        i = wanted.index("--part")
+        part = [int(n) for n in wanted[i + 1].split("/")]
+        del wanted[i:i + 2]
     todo = [s for s in SCENARIOS if (not wanted or s.__name__ in wanted) and not (s is export and os.environ.get("SKIP_EXPORT"))]
+    if part:
+        todo = todo[part[0] - 1::part[1]]
     failed = []
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROMIUM, args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"])
