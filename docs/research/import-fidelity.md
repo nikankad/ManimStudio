@@ -12,7 +12,7 @@ Reading the numbers: a statement kept as a code step still runs exactly as writt
 | Imported | 6 of 6 |
 | construct() statements on the timeline (not code steps) | **100%** (87 of 87) |
 | Scenes with no code steps at all | 100% (6 of 6) |
-| Animations whose target is one of the scene's objects (keyframe rows) | 55% (24 of 44) |
+| Animations of the scene's objects, or parts of them (keyframe rows) | 70% (31 of 44) |
 | Regenerated code: same length and plays as the original under manim | 100% (6 of 6; 0 failed to run) |
 | Regenerated code: same frame at the end of every play and wait, pixel for pixel | 100% (6 of 6; 6 of these scenes show something) |
 | Editor preview: same length as manim | 100% (6 of 6) |
@@ -26,7 +26,7 @@ Reading the numbers: a statement kept as a code step still runs exactly as writt
 | Imported | 2 of 2 |
 | construct() statements on the timeline (not code steps) | **100%** (150 of 150) |
 | Scenes with no code steps at all | 100% (2 of 2) |
-| Animations whose target is one of the scene's objects (keyframe rows) | 85% (61 of 72) |
+| Animations of the scene's objects, or parts of them (keyframe rows) | 100% (72 of 72) |
 | Regenerated code: same length and plays as the original under manim | 100% (2 of 2; 0 failed to run) |
 | Regenerated code: same frame at the end of every play and wait, pixel for pixel | 100% (2 of 2; 2 of these scenes show something) |
 | Editor preview: same length as manim | 100% (2 of 2) |
@@ -40,7 +40,7 @@ Reading the numbers: a statement kept as a code step still runs exactly as writt
 | Imported | 364 of 364 |
 | construct() statements on the timeline (not code steps) | **99%** (2081 of 2102) |
 | Scenes with no code steps at all | 96% (350 of 364) |
-| Animations whose target is one of the scene's objects (keyframe rows) | 60% (160 of 268) |
+| Animations of the scene's objects, or parts of them (keyframe rows) | 72% (194 of 268) |
 | Regenerated code: same length and plays as the original under manim | 100% (364 of 364; 0 failed to run) |
 | Regenerated code: same frame at the end of every play and wait, pixel for pixel | 100% (364 of 364; 359 of these scenes show something) |
 | Editor preview: same length as manim | 100% (364 of 364) |
@@ -73,7 +73,7 @@ Every keyframe can be edited in Effect Controls; the others are edited by their 
 
 ## Timeline steps (all imported scenes)
 
-357× add, 317× play, 208× assign, 170× apply, 128× wait, 49× block, 45× end, 28× call, 21× code, 2× remove
+357× add, 317× play, 206× assign, 170× apply, 128× wait, 49× block, 45× end, 28× call, 21× code, 2× remove
 
 ## What the importer keeps as code
 
@@ -112,7 +112,7 @@ None.
 |---|---|---|---|---|---|
 | animation__LagRatios.py | LagRatios | 9/9 | 0/2 | yes | yes |
 | animation__ChangeDefaultAnimation.py | ChangeDefaultAnimation | 8/8 | 2/2 | yes | yes |
-| animation__DefaultAddScene.py | DefaultAddScene | 7/7 | 2/5 | yes | yes |
+| animation__DefaultAddScene.py | DefaultAddScene | 7/7 | 3/5 | yes | yes |
 | animation__AddWithRunTimeScene.py | AddWithRunTimeScene | 3/3 | 0/1 | yes | yes |
 | animation__OverrideAnimationExample.py | OverrideAnimationExample | 1/1 | 0/1 | yes | yes |
 | changing__AnimatedBoundaryExample.py | AnimatedBoundaryExample | 4/4 | 0/0 | yes | yes |
@@ -137,7 +137,7 @@ None.
 | indication__UsingIndicate.py | UsingIndicate | 3/3 | 1/1 | yes | yes |
 | indication__UsingFlash.py | UsingFlash | 4/4 | 1/1 | yes | yes |
 | indication__FlashOnCircle.py | FlashOnCircle | 4/4 | 1/1 | yes | yes |
-| indication__TimeWidthValues.py | TimeWidthValues | 7/7 | 0/1 | yes | yes |
+| indication__TimeWidthValues.py | TimeWidthValues | 7/7 | 1/1 | yes | yes |
 | indication__ApplyingWaves.py | ApplyingWaves | 4/4 | 3/3 | yes | yes |
 | indication__UsingCircumscribe.py | UsingCircumscribe | 7/7 | 5/5 | yes | yes |
 | indication__BlinkingExample.py | BlinkingExample | 3/3 | 1/1 | yes | yes |
@@ -152,9 +152,9 @@ None.
 | speedmodifier__SpeedModifierExample.py | SpeedModifierExample | 4/4 | 0/1 | yes | yes |
 | speedmodifier__SpeedModifierUpdaterExample.py | SpeedModifierUpdaterExample | 4/4 | 0/1 | yes | yes |
 | speedmodifier__SpeedModifierUpdaterExample2.py | SpeedModifierUpdaterExample2 | 5/5 | 0/1 | yes | yes |
-| transform__ReplacementTransformOrTransform.py | ReplacementTransformOrTransform | 17/17 | 0/4 | yes | yes |
-| transform__ClockwiseExample.py | ClockwiseExample | 8/8 | 0/2 | yes | yes |
-| transform__CounterclockwiseTransform_vs_Transform.py | CounterclockwiseTransform_vs_Transform | 14/14 | 0/2 | yes | yes |
+| transform__ReplacementTransformOrTransform.py | ReplacementTransformOrTransform | 17/17 | 4/4 | yes | yes |
+| transform__ClockwiseExample.py | ClockwiseExample | 8/8 | 2/2 | yes | yes |
+| transform__CounterclockwiseTransform_vs_Transform.py | CounterclockwiseTransform_vs_Transform | 14/14 | 2/2 | yes | yes |
 | transform__MoveToTargetExample.py | MoveToTargetExample | 6/6 | 1/1 | yes | yes |
 | transform__WarpSquare.py | WarpSquare | 3/3 | 1/1 | yes | yes |
 | transform__FadeToColorExample.py | FadeToColorExample | 1/1 | 0/1 | yes | yes |
@@ -244,16 +244,16 @@ None.
 | graph__TreeLayout.py | TreeLayout | 2/2 | 0/0 | yes | yes |
 | graph__ImportNetworkxGraph.py | ImportNetworkxGraph | 4/4 | 0/3 | yes | yes |
 | graph__ChangeGraphLayout.py | ChangeGraphLayout | 4/4 | 2/2 | yes | yes |
-| graph__MovingVertices.py | MovingVertices | 8/8 | 1/10 | yes | yes |
+| graph__MovingVertices.py | MovingVertices | 8/8 | 10/10 | yes | yes |
 | graph__GraphAutoPosition.py | GraphAutoPosition | 8/8 | 0/0 | yes | yes |
 | graph__GraphManualPosition.py | GraphManualPosition | 5/5 | 0/0 | yes | yes |
 | graph__LabeledModifiedGraph.py | LabeledModifiedGraph | 4/4 | 0/0 | yes | yes |
 | graph__PartiteGraph.py | PartiteGraph | 5/5 | 1/1 | yes | yes |
 | graph__LinearNN.py | LinearNN | 15/15 | 0/0 | yes | yes |
 | graph__Tree.py | Tree | 10/10 | 0/1 | yes | yes |
-| graph__MovingDiGraph.py | MovingDiGraph | 6/6 | 0/4 | yes | yes |
+| graph__MovingDiGraph.py | MovingDiGraph | 6/6 | 4/4 | yes | yes |
 | graph__CustomDiGraph.py | CustomDiGraph | 6/6 | 1/1 | yes | yes |
-| graph__UndirectedMovingDiGraph.py | UndirectedMovingDiGraph | 8/8 | 1/5 | yes | yes |
+| graph__UndirectedMovingDiGraph.py | UndirectedMovingDiGraph | 8/8 | 5/5 | yes | yes |
 | coordinate_systems__CoordSysExample.py | CoordSysExample | 14/14 | 0/0 | yes | yes |
 | coordinate_systems__PolarToPointExample.py | PolarToPointExample | 4/4 | 0/0 | yes | yes |
 | coordinate_systems__GetXAxisLabelExample.py | GetXAxisLabelExample | 3/3 | 0/0 | yes | yes |
@@ -387,7 +387,7 @@ None.
 | numbers__MovingSquareWithUpdaters.py | MovingSquareWithUpdaters | 7/7 | 1/1 | yes | yes |
 | numbers__IntegerExample.py | IntegerExample | 4/4 | 0/0 | yes | yes |
 | numbers__VariablesWithValueTracker.py | VariablesWithValueTracker | 24/24 | 3/5 | yes | yes |
-| numbers__VariableExample.py | VariableExample | 8/8 | 0/1 | yes | yes |
+| numbers__VariableExample.py | VariableExample | 8/8 | 1/1 | yes | yes |
 | tex_mobject__Formula.py | Formula | 2/2 | 0/0 | yes | yes |
 | tex_mobject__BulletedListExample.py | BulletedListExample | 5/5 | 0/0 | yes | yes |
 | tex_mobject__TitleExample.py | TitleExample | 3/3 | 0/0 | yes | yes |
@@ -445,9 +445,9 @@ None.
 | vectorized_mobject__PointFromProportion.py | PointFromProportion | 6/6 | 0/0 | yes | yes |
 | vectorized_mobject__ChangeOfDirection.py | ChangeOfDirection | 5/5 | 2/2 | yes | yes |
 | vectorized_mobject__ArcShapeIris.py | ArcShapeIris | 5/5 | 0/0 | yes | yes |
-| vectorized_mobject__AddToVGroup.py | AddToVGroup | 15/15 | 3/5 | yes | yes |
+| vectorized_mobject__AddToVGroup.py | AddToVGroup | 15/15 | 5/5 | yes | yes |
 | vectorized_mobject__AddIterableToVGroupExample.py | AddIterableToVGroupExample | 3/3 | 0/0 | yes | yes |
-| vectorized_mobject__ShapesWithVDict.py | ShapesWithVDict | 32/32 | 3/7 | yes | yes |
+| vectorized_mobject__ShapesWithVDict.py | ShapesWithVDict | 32/32 | 7/7 | yes | yes |
 | vectorized_mobject__LineGradientExample.py | LineGradientExample | 4/4 | 0/0 | yes | yes |
 | vectorized_mobject__DashedVMobjectExample.py | DashedVMobjectExample | 18/18 | 0/0 | yes | yes |
 | value_tracker__ValueTrackerExample.py | ValueTrackerExample | 15/15 | 3/3 | yes | yes |
@@ -474,11 +474,11 @@ None.
 | manim_directive__MyScene.py | MyScene | 0/1 | 0/0 | yes | yes |
 | rate_functions__RateFuncExample.py | RateFuncExample | 16/16 | 0/0 | yes | yes |
 | rate_functions__RateFunctions1Example.py | RateFunctions1Example | 12/12 | 3/6 | yes | yes |
-| odd_plus_odd.py | OddPlusOdd | 78/78 | 34/40 | yes | yes |
-| odd_times_odd.py | OddTimesOdd | 72/72 | 27/32 | yes | yes |
-| bubble_sort.py | BubbleSort | 25/25 | 2/9 | yes | yes |
-| custom_mobject.py | GaugeScene | 14/14 | 4/6 | yes | yes |
+| odd_plus_odd.py | OddPlusOdd | 78/78 | 40/40 | yes | yes |
+| odd_times_odd.py | OddTimesOdd | 72/72 | 32/32 | yes | yes |
+| bubble_sort.py | BubbleSort | 25/25 | 3/9 | yes | yes |
+| custom_mobject.py | GaugeScene | 14/14 | 6/6 | yes | yes |
 | helpers_and_state.py | Walkthrough | 14/14 | 4/6 | yes | yes |
-| lesson_two_scenes.py | Intro | 12/12 | 2/8 | yes | yes |
-| lesson_two_scenes.py | Outro | 7/7 | 3/4 | yes | yes |
+| lesson_two_scenes.py | Intro | 12/12 | 5/8 | yes | yes |
+| lesson_two_scenes.py | Outro | 7/7 | 4/4 | yes | yes |
 | transitions.py | Morphs | 15/15 | 9/11 | yes | yes |
