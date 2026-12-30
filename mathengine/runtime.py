@@ -78,6 +78,8 @@ class RunResult:
     values: dict[str, float] = field(default_factory=dict)  # ValueTracker values at this time
     diagnostics: list[dict] = field(default_factory=list)  # construction problems (see construct.py)
 
+    registry: dict = field(default_factory=dict)  # the scene's objects by name (not sent to the editor)
+
     def to_json(self) -> dict:
         return {
             "duration": float(self.duration),
@@ -103,9 +105,11 @@ class PreviewMixin:
     """Mixed in front of the user's Scene class during preview."""
 
     _me_target: float | None = None
+    _me_until: str | None = None  # stop at the first play or wait after this object is made (parts.py looks at it then)
 
-    def _me_init(self, target: float | None) -> None:
+    def _me_init(self, target: float | None, until: str | None = None) -> None:
         self._me_target = target
+        self._me_until = until
         self.renderer.play = self._me_render_play
         self._me_registry: dict[str, tuple[Any, str]] = {}
         self._me_open: dict[str, float] = {}
@@ -196,6 +200,8 @@ class PreviewMixin:
         """Stands in for ``CairoRenderer.play`` (Scene.play -> Manager.play -> renderer.play), so the scene's own
         ``play``/``wait`` (and any override of them) run as written. Steps through manim's own frame loop
         (``Scene.play_internal``) without drawing; the clock moves by whole frames, as in the video."""
+        if self._me_until in self._me_registry:
+            raise _Stop
         m = manim()
         r = self.renderer
         r.skip_animations = r._original_skipping_status
@@ -480,8 +486,9 @@ def _media_dir():
     return cache_root() / "preview-media"
 
 
-def run(doc: dict, target: float | None = None, render: bool = True, preview_width: int = 960) -> RunResult:
-    """Execute the document. With ``target`` set, stop at that time and render a frame."""
+def run(doc: dict, target: float | None = None, render: bool = True, preview_width: int = 960, until: str | None = None) -> RunResult:
+    """Execute the document. With ``target`` set, stop at that time and render a frame. ``until``: stop when the
+    object of this name is made and set up (just before the next play or wait); ``registry`` then has the objects."""
     m = manim()
     t_start = _time.perf_counter()
     result = RunResult()
@@ -518,7 +525,7 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
             scene_cls = ns[doc.get("scene", {}).get("name") or "MainScene"]
             preview_cls = type(scene_cls.__name__, (PreviewMixin, scene_cls), {})
             scene = preview_cls()
-            scene._me_init(target)
+            scene._me_init(target, until)
             scene.setup()
             try:
                 scene.construct()
@@ -537,6 +544,7 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
             result.plays = scene._me_plays
             result.objects = _object_boxes(scene, gen.part_index)
             result.values = _tracker_values(scene)
+            result.registry = {name: mob for name, (mob, _oid) in scene._me_registry.items()}
             cam = scene.camera
             fc = cam.frame_center
             result.camera = {

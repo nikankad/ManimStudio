@@ -2072,7 +2072,161 @@ def manimgl(b):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def configuring(b):
+    """Everything code can set, set in Properties: style in the form each class takes, parts, shapes inside others, 3D, several at once, search, an object's own code"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "shapes.py")
+    open(path, "w").write("""from manim import *
+
+
+class Shapes(ThreeDScene):
+    def construct(self):
+        circle = Circle(radius=1, color=BLUE)
+        axes = Axes(x_range=[-3, 3], y_range=[-2, 2])
+        arrow = Arrow(LEFT, RIGHT)
+        pair = VGroup(Square(), Triangle())
+        self.play(Create(circle), Create(axes))
+        self.play(FadeIn(arrow), FadeIn(pair))
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        insp = pg.locator(".inspector")
+        pg.set_default_timeout(8000)
+
+        def pick(name, *more):
+            library = pg.locator(".library")
+            library.get_by_role("button", name="Scene", exact=True).or_(library.get_by_role("tab", name="Scene", exact=True)).first.click()
+            library.get_by_text(name, exact=True).first.click()
+            for n in more:
+                library.get_by_text(n, exact=True).first.click(modifiers=["Shift"])
+            pg.wait_for_timeout(400)
+
+        def saved():
+            pg.wait_for_timeout(200)
+            pg.locator(".monitor-title .tab-btn", has_text="Code").first.click()
+            pg.wait_for_timeout(500)
+            text = pg.locator(".code-monitor textarea").first.input_value()
+            pg.get_by_role("button", name="Program").click()
+            pg.wait_for_timeout(200)
+            return text
+
+        def look(key, control="input.field"):
+            return insp.locator(f'.look[data-look="{key}"] {control}').first
+
+        # a class that takes style as arguments gets arguments; one that ignores them (Axes) gets the method
+        pick("circle")
+        look("fill_opacity").fill("0.5")
+        look("color").fill("RED")
+        src = saved()
+        assert "circle = Circle(radius=1, color=RED, fill_opacity=0.5)" in src, src
+        pick("axes")
+        look("color").fill("GREEN")
+        look("stroke_width").fill("6")
+        src = saved()
+        assert ".set_color(GREEN)" in src and ".set_stroke(width=6)" in src and "Axes(x_range=[-3, 3], y_range=[-2, 2])" in src, src
+        look("color").fill("")
+        assert ".set_color(" not in saved()
+
+        # a second colour makes a gradient
+        pick("circle")
+        insp.locator('.look[data-look="color"]').get_by_role("button", name="Add a colour").click()
+        src = saved()  # (as an argument, manim would draw only the first)
+        assert "circle = Circle(radius=1, fill_opacity=0.5)" in src and ".set_color([RED, YELLOW])" in src, src
+        # outline, gloss, layer
+        insp.get_by_role("button", name="Outline, gloss, layer").click()
+        look("background_stroke_width").fill("8")
+        look("z_index").fill("2")
+        src = saved()
+        assert ".set_stroke(width=8, background=True)" in src and ".set_z_index(2)" in src, src
+
+        # a part: found in the object, configured with a statement after it
+        pick("axes")
+        insp.locator(".part", has_text="x axis").click(timeout=20000)
+        insp.locator(".part-trail").wait_for()
+        look("color").fill("YELLOW")
+        look("stroke_width").fill("9")
+        src = saved()
+        assert "axes.x_axis.set_color(YELLOW).set_stroke(width=9)" in src, src
+        assert src.index("axes.x_axis.set_color") < src.index("self.play("), src
+        insp.locator(".part").first.click(timeout=20000)  # a part of the part
+        assert insp.locator(".part-trail button").count() == 2
+        # a copy of the axes has it too
+        pick("axes")
+        insp.get_by_role("button", name="Duplicate", exact=True).click()
+        src = saved()
+        assert src.count("x_axis.set_color(YELLOW).set_stroke(width=9)") == 2, src
+        pg.keyboard.press("Control+z")
+        pick("axes")
+        insp.locator(".part", has_text="x axis").click(timeout=20000)
+        insp.get_by_role("button", name="Reset this part").click()
+        assert "axes.x_axis.set_color" not in saved()
+
+        # a shape made in another's arguments
+        pick("pair")
+        square = insp.locator('.made-card[data-made="Square"]')
+        square.locator(".made-open").click()
+        square.locator('.param', has_text="side_length").locator("input").first.fill("3")
+        square.locator('.look[data-look="fill_color"] input.field').first.fill("TEAL")
+        src = saved()
+        assert "VGroup(Square(side_length=3, fill_color=TEAL), Triangle())" in src, src
+        insp.locator('.made-card[data-made="Triangle"] .made-open').click()
+        insp.locator('.made-card[data-made="Triangle"]').get_by_role("button", name="Make it its own object").click()
+        src = saved()
+        assert "triangle = Triangle()" in src and "VGroup(Square(side_length=3, fill_color=TEAL), triangle)" in src, src
+        assert src.index("triangle = ") < src.index("pair = "), src
+        pg.keyboard.press("Control+z")  # one step to undo
+        assert "VGroup(Square(side_length=3, fill_color=TEAL), Triangle())" in saved() and "triangle = " not in saved()
+
+        # an arrow's ends, by name; and a setting found by searching
+        pick("arrow")
+        search = insp.get_by_label("Find a setting")
+        search.fill("thickness")
+        look("stroke_width").fill("3")
+        search.fill("tip length")
+        assert insp.locator(".param", has_text="max_tip_length_to_length_ratio").count() == 1
+        search.fill("scale")
+        insp.locator(".chip", has_text=".scale_to_fit_width").click()
+        assert search.input_value() == ""
+        insp.locator(".call-card input.field").first.fill("4")
+        src = saved()
+        assert "stroke_width=3" in src and ".scale_to_fit_width(4)" in src, src
+
+        # 3D: depth and tilt
+        depth = insp.locator(".fx-row", has_text="Position").locator(".scrub").nth(2)
+        depth.click()
+        insp.locator(".scrub-edit").fill("1.5")
+        insp.locator(".scrub-edit").press("Enter")
+        insp.locator(".fx-row", has_text="Tilt").locator(".scrub").first.click()
+        insp.locator(".scrub-edit").fill("30")
+        insp.locator(".scrub-edit").press("Enter")
+        src = saved()
+        assert "1.5]" in src and ".rotate(30 * DEGREES, axis=RIGHT)" in src, src
+
+        # several at once, and one undo puts them all back
+        before = saved()
+        pick("circle", "arrow")
+        look("stroke_opacity").fill("0.3")
+        src = saved()
+        assert src.count("stroke_opacity=0.3") == 2, src
+        pg.keyboard.press("Control+z")
+        assert saved() == before, saved()
+
+        # an object's own code
+        pick("circle")
+        insp.get_by_role("button", name="Edit its code").click()
+        area = insp.locator(".object-code textarea")
+        area.wait_for()
+        area.fill("circle = RegularPolygon(6, color=PINK).rotate(PI / 6)")
+        insp.locator(".object-code").get_by_role("button", name="Apply").click()
+        pg.wait_for_function("document.querySelector('.inspector input[aria-label=\"manim class\"]')?.value === 'RegularPolygon'", timeout=20000)
+        src = saved()
+        assert "circle = RegularPolygon(6, color=PINK).rotate(PI / 6)" in src, src
+        pg.wait_for_function("document.querySelectorAll('.tl-lanes .clip.anim:not(.estimated)').length === 4", timeout=60000)
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

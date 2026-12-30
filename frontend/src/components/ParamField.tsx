@@ -4,6 +4,7 @@ import { askPath } from '../api';
 import { evalNumber, evalVector, fmtNum, formatDict, formatVector, parseDict, parseList, pyQuote, pyString, splitTop } from '../pyparse';
 import { ensureSignature, getState, useSignature, useStore } from '../store';
 import type { Param, ParamKind } from '../types';
+import { AddShape, isMade, listable, MadeCard, ShapeList } from './Nested';
 import { ratePath } from './rates';
 import { Tip, type TipContent } from './Tip';
 
@@ -220,9 +221,7 @@ function structurable(param: Param, value: string): boolean {
     case 'vector': return true;
     case 'range': { const l = parseList(v); return !!l && l.length <= 3; }
     case 'mobjects': {
-      const names = new Set(snapshotNames());
-      const items = star ? splitTop(v) : parseList(v);
-      return !!items && items.every((x) => names.has(x));
+      return listable(star ? splitTop(v) : parseList(v));
     }
     case 'numbers': case 'colors': case 'points': case 'strings':
       return (star ? splitTop(v) : parseList(v)) !== null && (param.kind !== 'strings' || (parseList(v) ?? []).every((x) => pyString(x) !== null));
@@ -235,9 +234,6 @@ function structurable(param: Param, value: string): boolean {
     case 'svgpath': return /^se\.Path\(([\s\S]*)\)$/.test(v) && pyString(v.slice(8, -1)) !== null;
     default: return true;
   }
-}
-function snapshotNames() {
-  return getState().doc.objects.map((o) => o.name).concat('self.camera.frame');
 }
 
 const TYPE_WORDS: [RegExp, string][] = [
@@ -326,6 +322,7 @@ function Control({ param, value, onChange, placeholder, siblings }: { param: Par
     case 'choice':
       return <ChoiceField options={param.options ?? []} value={value} onChange={onChange} def={param.default} />;
     case 'mobject':
+      if (isMade(value)) return <MadeCard value={value} onChange={onChange} onRemove={() => onChange('')} />;
       return <MobjectField value={value} onChange={onChange} def={param.default} accepts={param.accepts} />;
     case 'mobjects':
       return <MobjectsField value={value} onChange={onChange} star={param.name === '*'} accepts={param.accepts} />;
@@ -453,17 +450,22 @@ export function ChoiceField({ options, value, onChange, def }: { options: string
 function MobjectField({ value, onChange, def, accepts }: { value: string; onChange: (v: string) => void; def?: string; accepts?: string[] }) {
   const names = useObjectNames(accepts);
   return (
-    <select className="field mono" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{def && def !== 'None' ? `default (${def})` : '— none —'}</option>
-      {names.map((n) => <option key={n} value={n}>{n}</option>)}
-      {value && !names.includes(value) && <option value={value}>{value}</option>}
-    </select>
+    <div className="row">
+      <select className="field mono" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{def && def !== 'None' ? `default (${def})` : '— none —'}</option>
+        {names.map((n) => <option key={n} value={n}>{n}</option>)}
+        {value && !names.includes(value) && <option value={value}>{value}</option>}
+      </select>
+      {!value && <AddShape onAdd={onChange} />}
+    </div>
   );
 }
 
 function MobjectsField({ value, onChange, star, accepts }: { value: string; onChange: (v: string) => void; star: boolean; accepts?: string[] }) {
   const names = useObjectNames(accepts).filter((n) => n !== 'self.camera.frame');
   const items = (star ? splitTop(value) : parseList(value) ?? []).filter(Boolean);
+  // something in it isn't an object of the scene (a shape made right there, eq[0]…): each item in a row of its own
+  if (items.some((x) => !names.includes(x))) return <ShapeList value={value} onChange={onChange} star={star} names={names} />;
   const toggle = (n: string) => {
     const next = items.includes(n) ? items.filter((x) => x !== n) : [...items, n];
     onChange(next.length ? (star ? next.join(', ') : `[${next.join(', ')}]`) : '');
@@ -472,6 +474,7 @@ function MobjectsField({ value, onChange, star, accepts }: { value: string; onCh
     <div className="chips">
       {names.length === 0 && <span className="muted small">{accepts?.length ? `no ${accepts.slice(0, 3).join('/')} objects yet` : 'no objects yet'}</span>}
       {names.map((n) => <button key={n} className={`chip ${items.includes(n) ? 'on' : ''}`} onClick={() => toggle(n)}>{n}</button>)}
+      <AddShape onAdd={(src) => onChange(star ? [...items, src].join(', ') : `[${[...items, src].join(', ')}]`)} />
     </div>
   );
 }

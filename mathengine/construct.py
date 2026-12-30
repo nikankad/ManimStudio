@@ -985,7 +985,7 @@ def _transforms(obj: dict, name: str, with_pos: bool) -> list[str]:
         out.append(f"{name}.rotate({num(obj['rotation'])} * DEGREES)")
     pos = obj.get("pos")
     if with_pos and pos is not None:
-        out.append(f"{name}.move_to(np.array([{num(pos[0])}, {num(pos[1])}, 0]))")
+        out.append(f"{name}.move_to(np.array([{num(pos[0])}, {num(pos[1])}, {num(pos[2]) if len(pos) > 2 else 0}]))")
     return out
 
 

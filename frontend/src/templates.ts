@@ -8,7 +8,7 @@
 
 import { api } from './api';
 import { linkSources, objectDeps, remapLink, renameRefs, sortByDependencies, standsAlone } from './construct';
-import { bakeTransform, freeShape, shapeCenter, writeShape } from './geometry';
+import { bakeTransform, freeShape, atXY, shapeCenter, writeShape } from './geometry';
 import { pyQuote, renameIdentifiers } from './pyparse';
 import { frameSnap, getState, placeStepAt, selectObjects, setState, toast, uid, uniqueName, updateDoc } from './store';
 import { cloneStep, forgetObjects, layout, stepEstimate, targetsOf, walk } from './timeline';
@@ -52,7 +52,7 @@ function offsetObject(o: SceneObject, offset: Pt) {
   const shape = freeShape(o);
   const moved = shape && bakeTransform(shape, { move: offset }, shapeCenter(shape));
   if (moved) writeShape(o, moved);
-  else if (o.pos) o.pos = [o.pos[0] + offset[0], o.pos[1] + offset[1]];
+  else if (o.pos) o.pos = atXY(o.pos, [o.pos[0] + offset[0], o.pos[1] + offset[1]]);
 }
 
 /** Build fresh objects for one instance. `keep` maps local ids to existing objects (re-sync of a linked instance). */

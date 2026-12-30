@@ -830,3 +830,30 @@ button.lib-item { text-align: left; font-size: 11px; overflow: hidden; text-over
 .wording-preview .muted { width: 60px; }
 .wording-new { color: var(--accent, #4ea1ff); }
 .wording-row .row { gap: 6px; }
+
+/* Properties: style rows, parts, shapes made inside others */
+.setting-search { width: 100%; margin: 8px 0 2px; }
+.fx-section .param > *, .look > * { min-width: 0; }
+.look .pname { grid-column: 1; }
+.look.set .pname { color: var(--text); }
+.look.set .pname.scrubbable { color: var(--blue); }
+.look-num { min-width: 0; }
+.look-num .field.num { width: 64px; flex: none; }
+.param .row > .field { min-width: 0; }
+.part-list { display: grid; gap: 2px; margin-bottom: 6px; max-height: 340px; overflow-y: auto; }
+.part { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; text-align: left; background: transparent; border-color: transparent; }
+.part:hover, .part:focus-visible { background: var(--panel-2); border-color: var(--line); }
+.part.changed .part-label { color: var(--accent); }
+.part-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-swatch { flex: none; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.25); }
+.part-swatch.mixed { background: repeating-linear-gradient(45deg, var(--panel-3) 0 3px, var(--muted) 3px 5px); }
+.part-trail { margin: 2px 0 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+.part-trail button { padding: 1px 4px; }
+.part-trail b { color: var(--accent); }
+.part-box { fill: rgba(240, 172, 95, 0.12); stroke: var(--warn); stroke-width: 1.5; pointer-events: none; }
+.made-card { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; margin: 4px 0; background: rgba(255, 255, 255, 0.02); min-width: 0; }
+.made-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 4px 2px; text-align: left; border-color: transparent; background: transparent; }
+.made-src { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shape-list { min-width: 0; }
+.object-code { margin-top: 6px; }
+.inspector h4 > select.inline, .shape-list select.inline, .inspector .chips > select.inline, .inspector .param .row > select.inline { max-width: 104px; flex: none; }

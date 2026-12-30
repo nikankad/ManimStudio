@@ -310,6 +310,28 @@ def classify(name: str, default: Any, annotation: str) -> dict:
     return {"kind": "expr"}
 
 
+STYLE_KEYS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
+# Style arguments a constructor takes but doesn't draw with (Axes(color=RED) stays white, Matrix too) or refuses
+# (Graph(color=RED) is a TypeError): set on what it made instead, .set_color(RED). By class, for its subclasses too;
+# the nearest one in the class's bases counts. scripts/style_arguments.py measures them.
+_ALL = STYLE_KEYS
+STYLE_BY_METHOD: dict[str, tuple[str, ...]] = {
+    "VGroup": _ALL, "VDict": _ALL, "CoordinateSystem": _ALL, "Matrix": _ALL, "Table": _ALL, "Variable": _ALL, "AnimatedBoundary": _ALL,
+    "BraceLabel": _ALL, "Label": _ALL, "CurvesAsSubmobjects": _ALL, "DashedVMobject": _ALL, "ManimBanner": _ALL, "Polyhedron": _ALL,
+    "ConvexHull3D": _ALL, "Code": _ALL, "GenericGraph": _ALL,
+    "Cross": ("color", "fill_color", "fill_opacity", "stroke_opacity"), "SampleSpace": ("color", "stroke_color", "stroke_opacity"),
+    "Surface": ("color", "fill_color"), "Dot3D": ("fill_color", "stroke_color"), "Arrow3D": ("fill_color", "stroke_color"),
+    "Line3D": ("fill_color",), "AnnotationDot": ("color",),
+    "VectorField": ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity"),
+    "StreamLines": ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity"),
+    "SVGMobject": ("color",), "Text": (), "MarkupText": (), "SingleStringMathTex": (),
+}
+
+
+def style_by_method(cls: type) -> list[str]:
+    return list(next((STYLE_BY_METHOD[k.__name__] for k in cls.__mro__ if k.__name__ in STYLE_BY_METHOD), ()))
+
+
 TEXT_LIKE = ("MathTex", "Tex", "Text", "MarkupText", "Paragraph", "DecimalNumber", "Integer", "SingleStringMathTex")
 
 
@@ -1068,6 +1090,7 @@ def signature(expr: str, namespace: dict[str, Any] | None = None, object_classes
         if issubclass(target, m.Mobject):
             out["methods"] = methods_of(target)
             out["factories"] = factories_of(target)
+            out["style_by_method"] = style_by_method(target)
         if is_anim:
             out["target"] = _target_entry(target)
         return out

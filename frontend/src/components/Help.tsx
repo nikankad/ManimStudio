@@ -208,6 +208,26 @@ const TOPICS: Topic[] = [
     actions: [{ label: 'Try the segment tool', run: tool('line') }, { label: 'Show me the tools', run: tourTo('tools') }],
   },
   {
+    id: 'configure',
+    title: 'Configuring shapes',
+    keywords: 'style color colour fill stroke gradient opacity outline gloss sheen layer z_index part parts axis tip word letter nested group vgroup argument method search setting 3d depth tilt several code',
+    body: (
+      <>
+        <p>Select an object: <b>Properties</b> has everything its code can set, and writes that code.</p>
+        <ul>
+          <li><b>Find a setting</b> at the top searches its style, arguments and methods: try <i>thickness</i>, <i>gradient</i> or <i>tip</i>.</li>
+          <li><b>Style</b> shows how it is drawn now; type or drag to change it. <b>+</b> next to a colour blends in another (a gradient). The outline behind it, gloss, its layer and its line ends are one click further.</li>
+          <li><b>Parts</b> lists what it is made of: an axis, an arrow’s tip, a word, a table’s row. Point at one to see it on the canvas, click it to change just that part or animate it. It is written as <code>axes.x_axis.set_color(RED)</code>, right after the object is made.</li>
+          <li>A shape <b>made inside another</b>, as in <code>VGroup(Square(), Circle())</code>, opens with a click and has the same settings. <b>+ shape</b> adds one; <b>Make it its own object</b> gives it a name, so it can be animated by itself.</li>
+          <li><b>Several objects</b>: <kbd>Shift</kbd>-click them, and what they share is set for all of them at once.</li>
+          <li>In a <b>3D scene</b>, Position has a third number (towards the viewer) and <b>Tilt</b> turns the object about the x and y axes.</li>
+          <li>Anything else: <b>Edit its code</b>, near the bottom, takes any Python and reads it back into these settings.</li>
+        </ul>
+      </>
+    ),
+    actions: [{ label: 'Show me the inspector', run: tourTo('inspector') }],
+  },
+  {
     id: 'connect',
     title: 'Connecting objects',
     keywords: 'connect couple uncouple pause forget relationship relationships link segment midpoint label attach angle constraint follow detach delete dependency intersection intersect perpendicular parallel altitude foot projection bisector root intercept drop axis',

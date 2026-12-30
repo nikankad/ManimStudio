@@ -7,7 +7,7 @@ export interface SceneObject {
   name: string; // Python variable name
   ctor: string; // callable expression: "Circle", "axes.plot", ...
   args: Args; // "*" holds extra positional args
-  pos: [number, number] | null;
+  pos: [number, number, number?] | null; // x, y, and in 3D its depth
   chain: string; // e.g. ".scale(2).set_fill(BLUE, 0.5)"
   scale?: number;
   stretch?: [number, number];
@@ -293,6 +293,7 @@ export interface Signature {
   vector: boolean;
   unknown?: boolean;
   methods?: string[]; // chainable methods (mobject classes)
+  style_by_method?: string[]; // style settings this class ignores or refuses as constructor arguments: set with .set_color(…) and so on
   factories?: string[]; // methods that build a new mobject from this one (axes.plot)
   returns?: string; // mobject class this expression builds
   target?: Param & { kind: ParamKind | 'animations' | 'none' }; // animations: what they animate
@@ -367,7 +368,7 @@ export interface Job {
 }
 
 export type Selection =
-  | { kind: 'object'; id: string; terms?: string[] } // terms: selected equation parts
+  | { kind: 'object'; id: string; terms?: string[]; part?: string } // terms: selected equation parts; part: a part of it, as code ("axes.x_axis")
   | { kind: 'objects'; ids: string[] }
   | { kind: 'clips'; ids: string[] } // timeline steps and animations (by id)
   | { kind: 'marker'; id: string }
@@ -375,3 +376,21 @@ export type Selection =
 
 /** Canvas tool. */
 export type Tool = 'select' | 'point' | 'line' | 'arrow' | 'circle' | 'rect' | 'polygon';
+
+/** How something is drawn at the start (mathengine/parts.py look_of); null: its shapes differ. Colours: hex, or several for a gradient. */
+export type Drawn = Partial<Record<string, string | string[] | number | null>>;
+
+/** An object or a part of one: the code that reaches it, what it is, how it looks, and what it is made of. */
+export interface PartInfo {
+  expr: string;
+  label: string;
+  cls: string;
+  look: Drawn;
+  box: [number, number, number, number] | null; // x0, y0, x1, y1 as created
+  count: number; // parts directly in it
+  shapes: number;
+  object?: string; // it is this object of the scene
+}
+
+export type PartsResult = ({ ok: true; parts: PartInfo[]; total: number; whole: PartInfo['box'] } & PartInfo) // whole: the box of all of the object
+  | { ok: false; error: string };

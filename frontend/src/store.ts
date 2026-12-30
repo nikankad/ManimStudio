@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { api, type AppInfo, type Recovery } from './api';
 import { pref, setPref } from './prefs';
+import { renameIdentifiers } from './pyparse';
 import { dependentsOf, FOLLOW_KINDS, isCoupled, isRedraw, linkSources, standsAlone, STANDALONE_KINDS, objectDeps, ownsPosition, remapLink, renameRefs, RESERVED_NAMES, sortByDependencies, wouldCycle } from './construct';
-import { bakeTransform, freeShape, shapeCenter, writeShape } from './geometry';
-import { anchorTo, cloneAnim, cloneStep, compoundOf, compounds, findAnim, withBlocks, findStep, forgetObjects, landing, layout, markerTime, newAnim, settleMarkers, placeAnims, placeSteps, removeIds, renameInTimeline, stepEstimate, animEstimate, walk, ensureDefined, type Layout } from './timeline';
+import { bakeTransform, freeShape, atXY, shapeCenter, writeShape } from './geometry';
+import { anchorTo, partSteps, cloneAnim, cloneStep, compoundOf, compounds, findAnim, withBlocks, findStep, forgetObjects, landing, layout, markerTime, newAnim, settleMarkers, placeAnims, placeSteps, removeIds, renameInTimeline, stepEstimate, animEstimate, walk, ensureDefined, type Layout } from './timeline';
 import { setConstants } from './words';
 import type { Anim, Args, Catalog, CatalogEntry, Job, Link, Marker, ObjInfo, ParamMeta, RunResult, SceneDoc, SceneObject, Selection, Signature, Step, StepKind, Template, Tool } from './types';
 
@@ -22,6 +23,7 @@ export interface AppState {
   path: string | null;
   dirty: boolean;
   selection: Selection;
+  partBox: { object: string; box: [number, number, number, number]; whole: [number, number, number, number] } | null; // a part pointed at in Properties (and all of its object), as created: outlined on the canvas
   time: number;
   frame: RunResult | null;
   frameAt: { doc: SceneDoc; time: number } | null; // what the frame shown was drawn for
@@ -76,6 +78,7 @@ export const emptyDoc = (): SceneDoc => ({
 let state: AppState = {
   doc: emptyDoc(),
   previewDoc: null,
+  partBox: null,
   path: null,
   dirty: false,
   selection: null,
@@ -181,6 +184,14 @@ export function updateDoc(fn: (d: SceneDoc) => void, coalesce?: string) {
   const merge = coalesce && lastCoalesce?.key === coalesce && now - lastCoalesce.at < 1200;
   lastCoalesce = coalesce ? { key: coalesce, at: now } : null;
   setState((s) => ({ ...otherScene(next), doc: next, dirty: true, past: merge ? s.past : [...s.past.slice(-199), s.doc], future: [] }));
+}
+
+/** Make every edit `fn` makes one step to undo. */
+export function asOneEdit(fn: () => void) {
+  const { past, doc } = state;
+  fn();
+  if (state.doc !== doc) setState({ past: [...past.slice(-199), doc] });
+  lastCoalesce = null;
 }
 
 export function undo() {
@@ -1102,7 +1113,7 @@ export function duplicateObjects(ids: string[]) {
         const shape = freeShape(copy);
         const moved = shape && bakeTransform(shape, { move: [0.5, -0.5] }, shapeCenter(shape));
         if (moved) writeShape(copy, moved);
-        else if (copy.pos) copy.pos = [copy.pos[0] + 0.5, copy.pos[1] - 0.5];
+        else if (copy.pos) copy.pos = atXY(copy.pos, [copy.pos[0] + 0.5, copy.pos[1] - 0.5]);
       } else if (copy.link.kind === 'attach' || copy.link.kind === 'measure') {
         const off = copy.link.offset ?? [0, 0];
         copy.link.offset = [off[0] + 0.3, off[1] - 0.3];
@@ -1114,6 +1125,13 @@ export function duplicateObjects(ids: string[]) {
     const last = Math.max(...srcs.map((s) => d.objects.findIndex((o) => o.id === s.id)));
     d.objects.splice(last + 1, 0, ...copies);
     sortByDependencies(d);
+    // what was set on the parts of an original is set on its copy's
+    for (const src of srcs) {
+      const own = partSteps(d, src);
+      if (!own.length) continue;
+      const at = d.timeline.indexOf(own[own.length - 1]) + 1;
+      d.timeline.splice(at, 0, ...own.map((s) => ({ ...structuredClone(s), id: uid('s'), target: renameIdentifiers(s.target!, nameMap), chain: renameIdentifiers(s.chain ?? '', nameMap) })));
+    }
     const intros = copies.flatMap((copy) => {
       const entry = state.catalog?.mobjects.find((m) => m.name === copy.ctor);
       const intro = state.autoIntro ? introFor(entry, copy.ctor) : null;
@@ -1307,7 +1325,7 @@ function applyTransform(o: SceneObject, t: TransformDelta, center: [number, numb
   if (t.move && ownsPosition(o)) return; // position comes from the construction (handled by the canvas)
   if (t.move) {
     const base = o.pos ?? center ?? [0, 0];
-    o.pos = [snapV(base[0] + t.move[0]), snapV(base[1] + t.move[1])];
+    o.pos = atXY(o.pos, [snapV(base[0] + t.move[0]), snapV(base[1] + t.move[1])]);
   }
   if (t.scale !== undefined) o.scale = round3((o.scale ?? 1) * t.scale);
   if (t.stretch) {

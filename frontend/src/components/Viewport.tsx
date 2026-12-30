@@ -261,6 +261,9 @@ export function Viewport() {
   };
 
   const selIds = selectedObjectIds(selection);
+  // The part pointed at in Properties: where it was made, moved and scaled as its object has been since.
+  const partBox = useStore((s) => s.partBox);
+  const partOwner = partBox && visible.find((o) => o.id === partBox.object)?.box;
   const selectedId = selection?.kind === 'object' ? selection.id : null;
   const selInfo = visible.find((o) => o.id === selectedId);
   const selObj = selectedId ? objOf(selectedId) : undefined;
@@ -812,6 +815,16 @@ export function Viewport() {
               const on = selection?.kind === 'object' && selection.terms?.includes(pt.id);
               return <rect key={pt.id} x={x0 - 2} y={y0 - 2} width={x1 - x0 + 4} height={y1 - y0 + 4} className={`term-box ${on ? 'on' : ''}`}><title>Click to select this term (Alt-click to add)</title></rect>;
             })}
+            {partBox && partOwner && (() => {
+              const from = partBox.whole;
+              const at = (v: number, i: 0 | 1) => {
+                const span = from[i + 2] - from[i];
+                return span > 1e-6 ? partOwner[i] + ((v - from[i]) / span) * (partOwner[i + 2] - partOwner[i]) : (partOwner[i] + partOwner[i + 2]) / 2;
+              };
+              const [x0, y0] = toPx(at(partBox.box[0], 0), at(partBox.box[3], 1));
+              const [x1, y1] = toPx(at(partBox.box[2], 0), at(partBox.box[1], 1));
+              return <rect x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className="part-box" />;
+            })()}
             {handles.map((h) => {
               const [x, y] = toPx(...h.pt);
               if (h.kind === 'bound') {

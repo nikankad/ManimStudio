@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import catalog, codegen, defs, importer, mathexpr, opener, prefs, recent, recovery, render, runtime, samples, starters, tex, version
+from . import catalog, codegen, defs, importer, mathexpr, opener, parts, prefs, recent, recovery, render, runtime, samples, starters, tex, version
 from .project import ProjectError, editing, load_project, new_project, resolve_project_path, save_project, scene_docs, upgrade_template
 
 LIBRARY_PATH = Path.home() / ".mathengine" / "constructions.json"
@@ -109,6 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             ("POST", "/api/open_release"): self.api_open_release,
             ("POST", "/api/signature"): self.api_signature,
             ("POST", "/api/run"): self.api_run,
+            ("POST", "/api/parts"): self.api_parts,
             ("POST", "/api/code"): self.api_code,
             ("POST", "/api/import_code"): self.api_import_code,
             ("POST", "/api/render"): self.api_render,
@@ -256,6 +257,11 @@ class Handler(BaseHTTPRequestHandler):
             res = runtime.run(body["doc"], None if t is None else float(t),
                               render=body.get("render", True), preview_width=int(body.get("width", 960)))
         return res.to_json()
+
+    def api_parts(self, _q: dict, body: dict) -> dict:
+        """What an object of the scene (or a part of one, ``expr``) is made of, and how it looks as created."""
+        with self.app.manim_lock:
+            return parts.look(body["doc"], str(body["name"]), body.get("expr"))
 
     def api_code(self, _q: dict, body: dict) -> dict:
         """The document as manim code, and which element each line comes from (written as if LaTeX is installed,

@@ -19,6 +19,10 @@ export type Shape =
 
 export const LINE_LIKE = new Set(['Line', 'DashedLine', 'Arrow', 'DoubleArrow']);
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** Where an object is put on the screen (its depth, in 3D, left out). */
+export const xy = (p: SceneObject['pos'] | undefined): Pt | null => (p ? [p[0], p[1]] : null);
+/** A position with a new x and y: what it had of depth (3D) stays. */
+export const atXY = (p: SceneObject['pos'] | undefined, to: readonly [number, number, ...number[]]): SceneObject['pos'] => (p?.[2] ? [r3(to[0]), r3(to[1]), p[2]] : [r3(to[0]), r3(to[1])]);
 const identity = (o: SceneObject) => (o.scale ?? 1) === 1 && (o.stretch ?? [1, 1]).every((v) => v === 1) && !o.rotation;
 const pt2 = (src: string | undefined, fallback: Pt | null): Pt | null => {
   if (src === undefined || src.trim() === '') return fallback;
@@ -33,7 +37,7 @@ export function freeShape(o: SceneObject): Shape | null {
   const c = o.ctor.trim();
   const a = o.args;
   if (c === 'Dot' || c === 'SmallDot') {
-    const center = o.pos ?? pt2(a.point, [0, 0]);
+    const center = xy(o.pos) ?? pt2(a.point, [0, 0]);
     return center ? { kind: 'point', center: [...center] as Pt } : null;
   }
   if (LINE_LIKE.has(c)) {
@@ -46,14 +50,14 @@ export function freeShape(o: SceneObject): Shape | null {
   if (c === 'Circle') {
     if ((o.stretch ?? [1, 1]).some((v) => v !== 1) || a.arc_center) return null;
     const r = a.radius === undefined ? 1 : evalNumber(a.radius);
-    return r === null ? null : { kind: 'circle', center: o.pos ?? [0, 0], r: r * (o.scale ?? 1) };
+    return r === null ? null : { kind: 'circle', center: xy(o.pos) ?? [0, 0], r: r * (o.scale ?? 1) };
   }
   if (c === 'Rectangle' || c === 'Square') {
     if ((o.scale ?? 1) !== 1 || (o.stretch ?? [1, 1]).some((v) => v !== 1)) return null;
     const square = c === 'Square';
     const w = square ? (a.side_length === undefined ? 2 : evalNumber(a.side_length)) : a.width === undefined ? 4 : evalNumber(a.width);
     const h = square ? w : a.height === undefined ? 2 : evalNumber(a.height);
-    return w === null || h === null ? null : { kind: 'rect', center: o.pos ?? [0, 0], w, h, angle: o.rotation ?? 0, square };
+    return w === null || h === null ? null : { kind: 'rect', center: xy(o.pos) ?? [0, 0], w, h, angle: o.rotation ?? 0, square };
   }
   if (c === 'Polygon') {
     if (o.pos || !identity(o) || !a['*']) return null;
@@ -69,7 +73,7 @@ export function writeShape(o: SceneObject, s: Shape): void {
   switch (s.kind) {
     case 'point':
       delete a.point;
-      o.pos = [r3(s.center[0]), r3(s.center[1])];
+      o.pos = atXY(o.pos, s.center);
       return;
     case 'line':
       delete a['*'];
@@ -79,7 +83,7 @@ export function writeShape(o: SceneObject, s: Shape): void {
     case 'circle':
       a.radius = fmtNum(Math.max(0.01, s.r));
       o.scale = undefined;
-      o.pos = [r3(s.center[0]), r3(s.center[1])];
+      o.pos = atXY(o.pos, s.center);
       return;
     case 'rect':
       if (s.square) a.side_length = fmtNum(Math.max(0.01, s.w));
@@ -87,7 +91,7 @@ export function writeShape(o: SceneObject, s: Shape): void {
         a.width = fmtNum(Math.max(0.01, s.w));
         a.height = fmtNum(Math.max(0.01, s.h));
       }
-      o.pos = [r3(s.center[0]), r3(s.center[1])];
+      o.pos = atXY(o.pos, s.center);
       o.rotation = s.angle ? r3(s.angle) : undefined;
       return;
     case 'polygon':

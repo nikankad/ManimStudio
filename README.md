@@ -26,7 +26,9 @@ the `manim` CLI.
   when opened or pasted. What only exists in his private files (the Pi creatures…) becomes a labelled placeholder.
 - **Library**: drag any manim class onto the canvas or a track; each is pictured as manim draws it.
 - **Inspector**: a control for every parameter, chosen from its manim signature (pickers, sliders, lists,
-  grids), with a `{}` toggle to type raw Python.
+  grids), with a `{}` toggle to type raw Python. Style (gradients, outline, gloss, layer), parts of an object
+  (`axes.x_axis`, `arrow.tip`, a word of a text), shapes made inside others and 3D placement are set the same way,
+  and written as the code you would write.
 - **Visual construction**: drawing tools, connected geometry (intersections, perpendiculars, labels, angle
   marks) that stays correct as you edit, a `y = a*x^2 + b` graph builder with parameter sliders, equation
   term editing, and reusable constructions.

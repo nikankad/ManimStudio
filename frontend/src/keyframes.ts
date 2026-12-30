@@ -10,6 +10,8 @@ import {
   EPS, findAnim, isMeasured, landing, layout, newAnim, numSrc, placeSteps, playStep, removeIds, setAnimDuration,
   ensureDefined, isClause, waitStep, walk, type Layout,
 } from './timeline';
+import { writeLook } from './look';
+import { atXY } from './geometry';
 import type { Anim, Args, RunResult, SceneDoc, SceneObject, Step } from './types';
 
 export type Channel = 'position' | 'scale' | 'rotation' | 'opacity' | 'color' | 'stroke' | 'value';
@@ -61,9 +63,9 @@ const METHODS: Record<string, { channel: Channel; kind: 'abs' | 'rel' | 'x' | 'y
 };
 
 /** One call of an `.animate` chain, with where its arguments are in the chain's source. */
-interface ChainCall { name: string; args: string; at: number; argStart: number; argEnd: number; end: number }
+export interface ChainCall { name: string; args: string; at: number; argStart: number; argEnd: number; end: number }
 
-function chainCalls(src: string): ChainCall[] | null {
+export function chainCalls(src: string): ChainCall[] | null {
   const out: ChainCall[] = [];
   let i = 0;
   while (i < src.length) {
@@ -137,7 +139,7 @@ function widthArg(call: ChainCall): { src: string; start: number; end: number } 
 }
 
 /** Top-level comma-separated parts of `src`, with where each starts (leading spaces skipped). */
-function splitWithSpans(src: string): { text: string; start: number }[] {
+export function splitWithSpans(src: string): { text: string; start: number }[] {
   const out: { text: string; start: number }[] = [];
   let pos = 0;
   for (const part of splitTop(src)) {
@@ -421,8 +423,8 @@ const same = (a: KeyValue | undefined, b: KeyValue): boolean => {
 
 const splice = (src: string, start: number, end: number, text: string) => src.slice(0, start) + text + src.slice(end);
 
-/** Change an object's chain, and its line of the code with it (the lines stay as the code had them). */
-function spliceChain(obj: SceneObject, start: number, end: number, text: string) {
+/** Change the methods called on an object, and its line of the code with it (the lines stay as the code had them). */
+export function spliceChain(obj: { chain?: string; chain_layout?: string[] }, start: number, end: number, text: string) {
   const chain = obj.chain ?? '';
   const layout = obj.chain_layout;
   obj.chain = splice(chain, start, end, text);
@@ -654,9 +656,10 @@ export function addKey(d: SceneDoc, measured: RunResult | null, objName: string,
 
 const runTime = (s: number): Args => (Math.abs(s - 1) < 1e-6 ? {} : { run_time: numSrc(s) });
 
-/** Change the value as created (no keyframes): the object's position, scale, rotation, opacity, colour or start value. */
-export function setBaseValue(obj: SceneObject, channel: Channel, value: KeyValue) {
-  if (channel === 'position' && Array.isArray(value)) obj.pos = [Math.round(value[0] * 1000) / 1000, Math.round(value[1] * 1000) / 1000];
+/** Change the value as created (no keyframes): the object's position, scale, rotation, opacity, colour or start value.
+ * `byMethod`: what its class only takes with a method (Signature.style_by_method). */
+export function setBaseValue(obj: SceneObject, channel: Channel, value: KeyValue, byMethod: readonly string[] = []) {
+  if (channel === 'position' && Array.isArray(value)) obj.pos = atXY(obj.pos, value);
   else if (channel === 'scale' && typeof value === 'number') obj.scale = Math.round(value * 1000) / 1000;
   else if (channel === 'rotation' && typeof value === 'number') obj.rotation = Math.round(value * 1000) / 1000;
   else if (channel === 'value' && typeof value === 'number') {
@@ -664,19 +667,8 @@ export function setBaseValue(obj: SceneObject, channel: Channel, value: KeyValue
     const k = obj.args['*'] === undefined && obj.args.value !== undefined ? 'value' : '*';
     obj.args = { ...obj.args, [k]: num(value) };
   }
-  else if (channel === 'stroke' && typeof value === 'number') {
-    const call = chainCalls(obj.chain ?? '')?.filter((c) => c.name === 'set_stroke' && widthArg(c)).pop();
-    const w = call && widthArg(call);
-    if (call && w) spliceChain(obj, call.argStart + w.start, call.argStart + w.end, num(Math.max(0, value)));
-    else obj.args = { ...obj.args, stroke_width: num(Math.max(0, value)) };
-  }
-  else if (channel === 'opacity' || channel === 'color') {
-    const method = channel === 'opacity' ? 'set_opacity' : 'set_color';
-    const text = channel === 'opacity' ? num(Number(value)) : String(value).trim();
-    const chain = obj.chain ?? '';
-    const call = chainCalls(chain)?.filter((c) => c.name === method).pop();
-    if (call) spliceChain(obj, call.argStart, call.argEnd, text);
-    else if (channel === 'color' && obj.args.color !== undefined) obj.args = { ...obj.args, color: text };
-    else spliceChain(obj, chain.length, chain.length, `.${method}(${text})`);
-  }
+  else if (channel === 'stroke' && typeof value === 'number') writeLook(obj, 'stroke_width', num(Math.max(0, value)), byMethod);
+  else if (channel === 'opacity') writeLook(obj, 'opacity', num(Number(value)));
+  // (a colour set with a method is changed there; one never set is set on all of it)
+  else if (channel === 'color') writeLook(obj, 'color', String(value).trim(), obj.args.color === undefined ? ['color'] : byMethod);
 }

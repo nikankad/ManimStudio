@@ -1,0 +1,130 @@
+import { createContext, useContext, useState } from 'react';
+import { formatMade, parseMade, readArgs, writeArgs, type Made } from '../made';
+import { parseList, splitTop } from '../pyparse';
+import { asOneEdit, getState, uid, uniqueName, updateDoc, useSignature, useStore } from '../store';
+import type { Args } from '../types';
+import { ArgsEditor, ChainEditor } from './Arguments';
+import { DeadArguments, LOOK_KEYS, LookSection, lookOf } from './Look';
+import { Field } from './ParamField';
+
+// Shapes made inside another's arguments, `VGroup(Square(), Dot(UP))`: each a card with the same settings as an
+// object of its own.
+
+/** The object whose settings are being shown: a shape can be taken out of it, into an object of its own. */
+export const Owner = createContext<string | null>(null);
+
+const COMMON = ['Dot', 'Circle', 'Square', 'Rectangle', 'Triangle', 'Line', 'Arrow', 'Text', 'MathTex', 'VGroup'];
+
+/** Whether `src` makes an object this editor knows (a class of manim's or of the project). */
+export function isMade(src: string): boolean {
+  const m = parseMade(src);
+  return !!m && !!getState().catalog?.mobjects.some((e) => e.name === m.ctor);
+}
+
+/** Whether a list of objects can be edited item by item (not `*[Dot() for …]`). */
+export const listable = (items: string[] | null) => !!items && items.every((x) => !x.startsWith('*') && !/\sfor\s[\s\S]*\sin\s/.test(x));
+
+/** The code of a new `ctor`, with what it can't do without. */
+function fresh(ctor: string): string {
+  const entry = getState().catalog?.mobjects.find((m) => m.name === ctor);
+  const args = Object.entries(entry?.starter ?? {}).filter(([, v]) => v !== '@target');
+  return `${ctor}(${args.map(([k, v]) => (k === '*' ? v : `${k}=${v}`)).join(', ')})`;
+}
+
+export function AddShape({ onAdd, label = '+ shape' }: { onAdd: (src: string) => void; label?: string }) {
+  const all = useStore((s) => s.catalog?.mobjects) ?? [];
+  return (
+    <select className="inline" aria-label="Make a new shape here" value="" onChange={(e) => e.target.value && onAdd(fresh(e.target.value))}>
+      <option value="">{label}</option>
+      <optgroup label="Common">{COMMON.map((c) => <option key={c}>{c}</option>)}</optgroup>
+      <optgroup label="All">{all.filter((m) => !COMMON.includes(m.name)).map((m) => <option key={m.name}>{m.name}</option>)}</optgroup>
+    </select>
+  );
+}
+
+/** Give a shape made in an object's arguments a name of its own; `use` puts the name where it was. */
+function takeOut(owner: string, made: Made, args: Args, use: (name: string) => void) {
+  asOneEdit(() => {
+    let name = '';
+    updateDoc((d) => {
+      const at = d.objects.findIndex((o) => o.id === owner);
+      if (at < 0) return;
+      name = uniqueName(d, made.ctor.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());
+      const after = d.objects[at].after;
+      d.objects.splice(at, 0, { id: uid('o'), name, ctor: made.ctor, args: { ...args }, pos: null, chain: made.chain, ...(after ? { after } : {}) });
+    });
+    if (name) use(name);
+  });
+}
+
+/** One shape: its class, and (opened) its style, arguments and methods. */
+export function MadeCard({ value, onChange, onRemove, onUp }: { value: string; onChange: (v: string) => void; onRemove?: () => void; onUp?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const owner = useContext(Owner);
+  const made = parseMade(value)!;
+  const sig = useSignature(made.ctor);
+  const args = sig && !sig.unknown ? readArgs(made.args, sig.params) : null;
+  const vector = sig?.vector ?? true;
+  const byMethod = sig?.style_by_method ?? [];
+  const write = (h: { args?: Args; chain?: string }) => onChange(formatMade({ ctor: made.ctor, args: writeArgs(h.args ?? {}, made.args, sig!.params), chain: h.chain ?? '' }));
+  const edit = (fn: (h: { args?: Args; chain?: string }) => void) => {
+    const h = { args: { ...args }, chain: made.chain };
+    fn(h);
+    write(h);
+  };
+  const styled = (k: string) => LOOK_KEYS.includes(k) && (vector || k === 'opacity' || k === 'z_index');
+  return (
+    <div className="made-card" data-made={made.ctor}>
+      <div className="call-head">
+        <button className="ghost made-open" aria-expanded={open} title={value} onClick={() => setOpen(!open)}>
+          <span>{open ? '▾' : '▸'}</span> <b className="mono">{made.ctor}</b> <span className="muted small mono made-src">{value.slice(made.ctor.length).replace(/\s*\n\s*/g, ' ')}</span>
+        </button>
+        {onUp && <button className="x-btn" title="Move up (earlier)" aria-label="Move up" onClick={onUp}>↑</button>}
+        {onRemove && <button className="x-btn" title="Remove" aria-label={`Remove this ${made.ctor}`} onClick={onRemove}>×</button>}
+      </div>
+      {open && (args ? (
+        <>
+          <LookSection {...lookOf({ args, chain: made.chain }, byMethod, edit)} params={sig!.params} vector={vector}
+            note={<DeadArguments h={{ args, chain: made.chain }} cls={made.ctor} styleByMethod={byMethod} edit={edit} />} />
+          <ArgsEditor params={sig!.params.filter((p) => !styled(p.name))} args={Object.fromEntries(Object.entries(args).filter(([k]) => !styled(k)))}
+            onChange={(k, v) => edit((h) => { if (v.trim()) h.args![k] = v; else delete h.args![k]; })} />
+          <ChainEditor title="Methods" cls={made.ctor} chain={made.chain} placeholder=".shift(UP)" onChange={(v) => edit((h) => void (h.chain = v))} />
+          {owner && <button className="ghost small" title="Give it a name of its own: then it can be animated by itself" onClick={() => takeOut(owner, made, args, onChange)}>Make it its own object</button>}
+        </>
+      ) : <Field multiline className="mono" value={value} onChange={onChange} ariaLabel={`${made.ctor} as code`} />)}
+    </div>
+  );
+}
+
+/** A list of objects where some are made right there: each in its place, the first drawn at the back. */
+export function ShapeList({ value, onChange, star, names }: { value: string; onChange: (v: string) => void; star: boolean; names: string[] }) {
+  const items = (star ? splitTop(value) : parseList(value) ?? []).filter(Boolean);
+  const write = (next: string[]) => onChange(next.length ? (star ? next.join(', ') : `[${next.join(', ')}]`) : '');
+  const free = names.filter((n) => !items.includes(n));
+  return (
+    <div className="list-field shape-list">
+      {items.map((it, i) => {
+        const set = (v: string) => write(v.trim() ? items.map((x, k) => (k === i ? v : x)) : items.filter((_, k) => k !== i));
+        const remove = () => write(items.filter((_, k) => k !== i));
+        const up = i > 0 ? () => write(items.map((x, k) => (k === i - 1 ? items[i] : k === i ? items[i - 1] : x))) : undefined;
+        if (isMade(it)) return <MadeCard key={i} value={it} onChange={set} onRemove={remove} onUp={up} />;
+        return (
+          <div key={i} className="row list-row">
+            {names.includes(it) ? <span className="mono part-label">{it}</span> : <Field className="mono" value={it} onChange={set} ariaLabel={`Item ${i + 1}`} />}
+            {up && <button className="x-btn" title="Move up (earlier)" aria-label="Move up" onClick={up}>↑</button>}
+            <button className="x-btn" title="Remove" aria-label={`Remove item ${i + 1}`} onClick={remove}>×</button>
+          </div>
+        );
+      })}
+      <div className="row">
+        <AddShape onAdd={(src) => write([...items, src])} />
+        {free.length > 0 && (
+          <select className="inline" aria-label="Put an object of the scene in" value="" onChange={(e) => e.target.value && write([...items, e.target.value])}>
+            <option value="">+ object</option>
+            {free.map((n) => <option key={n}>{n}</option>)}
+          </select>
+        )}
+      </div>
+    </div>
+  );
+}

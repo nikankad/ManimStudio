@@ -666,10 +666,10 @@ class _Importer:
             if c.keywords:
                 break
             if meth == "move_to" and "move_to" in order and len(c.args) == 1:
-                m = re.fullmatch(rf"np\.array\(\[({_NUMBER}), ({_NUMBER}), 0\]\)", ast.unparse(c.args[0]))
+                m = re.fullmatch(rf"np\.array\(\[({_NUMBER}), ({_NUMBER}), ({_NUMBER})\]\)", ast.unparse(c.args[0]))
                 if not m:
                     break
-                obj["pos"] = [_num(float(m.group(1))), _num(float(m.group(2)))]
+                obj["pos"] = [_num(float(m.group(1))), _num(float(m.group(2))), *([_num(float(m.group(3)))] if float(m.group(3)) else [])]
                 order = order[order.index("move_to") + 1:]
             elif meth == "rotate" and "rotate" in order and len(c.args) == 1:
                 m = re.fullmatch(rf"({_NUMBER}) \* DEGREES", ast.unparse(c.args[0]))

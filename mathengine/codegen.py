@@ -750,7 +750,7 @@ def object_lines(obj: dict, plan: construct.Plan) -> list[str]:
         out.append(f"{name}.rotate({_num(obj['rotation'])} * DEGREES)")
     pos = obj.get("pos")
     if pos is not None:
-        out.append(f"{name}.move_to(np.array([{_num(pos[0])}, {_num(pos[1])}, 0]))")
+        out.append(f"{name}.move_to(np.array([{_num(pos[0])}, {_num(pos[1])}, {_num(pos[2]) if len(pos) > 2 else 0}]))")
     return out
 
 

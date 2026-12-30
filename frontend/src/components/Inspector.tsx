@@ -1,16 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { fadeOutRest,
   addAnimation, addObject, docLayout, uid, getState, objectClasses, deleteSelection, duplicateObject, fps, frameSnap, renameObject, sceneBase, selectClips, setState,
-  timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, setMarker, deleteMarker,
+  timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, ensureSignature, setMarker, deleteMarker,
 } from '../store';
-import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, layout, MARKER_CATEGORIES, markerTime, findStep, groupAnims, literal, newAnim, removeIds, reorder, retime, targetsOf, ungroup, walk, type AnimRef } from '../timeline';
+import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, layout, MARKER_CATEGORIES, markerTime, findStep, groupAnims, literal, newAnim, removeIds, reorder, retime, targetsOf, partSteps, setupRange, ungroup, walk, type AnimRef } from '../timeline';
 import { ratePath } from './rates';
 import { CodeArea } from './CodeArea';
 import { animLabel, markerWhere, stepLabel } from './Timeline';
-import { type Call, formatChain, parseArgs, parseChain } from '../pyparse';
-import type { Anim, Args, Marker, Param, SceneDoc, SceneObject, Step } from '../types';
-import { ColorField, Field, ParamField, ScrubNumber, isColorKey, quote, unquote } from './ParamField';
+import { evalNumber, formatChain, parseChain } from '../pyparse';
+import { readLook, readTilt, writeLook, writeTilt, type LookKey, type Styled, type Tilt } from '../look';
+import { useParts } from '../parts';
+import type { Anim, Args, Marker, Param, SceneDoc, SceneObject, Signature, Step } from '../types';
+import { ArgsEditor, ChainEditor, useChainClass } from './Arguments';
+import { DeadArguments, LOOK_KEYS, LookRow, LookSection, lookOf, type LookProps } from './Look';
+import { Owner } from './Nested';
+import { ObjectCode } from './ObjectCode';
+import { PartInspector, PartsSection } from './Parts';
+import { ColorField, Field, ParamField, ScrubNumber, quote, unquote } from './ParamField';
 import { Tip, type TipContent } from './Tip';
 import { versionLabel } from './Updates';
 import { ActionsSection, CoupleSection, Diagnostics, GeometrySection, InstanceSection, LatexNotice, ParametersPanel, ParamSection, RelationshipSection } from './Construction';
@@ -24,7 +31,9 @@ import { keys } from '../keys';
 
 const TEXT_CTORS = new Set(['Text', 'Tex', 'MathTex', 'MarkupText', 'Paragraph', 'Title', 'SingleStringMathTex']);
 const QUICK_ANIMS = ['Create', 'Write', 'FadeIn', 'FadeOut', 'Indicate', 'Circumscribe', 'Transform', 'ReplacementTransform', 'GrowFromCenter', 'Uncreate'];
-const STYLE_KEYS = ['color', 'fill_color', 'fill_opacity', 'stroke_color', 'stroke_width', 'stroke_opacity'];
+
+/** Whether the Style section has the argument `k` (what isn't drawn with lines and a fill, an image say, only has an opacity and a layer). */
+const styled = (k: string, vector: boolean) => LOOK_KEYS.includes(k) && (vector || k === 'opacity' || k === 'z_index');
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
@@ -32,7 +41,7 @@ export function Inspector() {
   let body;
   if (selection?.kind === 'object') {
     const obj = doc.objects.find((o) => o.id === selection.id);
-    body = obj ? <ObjectInspector key={obj.id} obj={obj} /> : null;
+    body = !obj ? null : selection.part ? <PartInspector key={selection.part} obj={obj} part={selection.part} /> : <ObjectInspector key={obj.id} obj={obj} />;
   } else if (selection?.kind === 'objects') {
     body = <MultiObjectInspector ids={selection.ids.filter((id) => doc.objects.some((o) => o.id === id))} />;
   } else if (selection?.kind === 'clips') {
@@ -200,9 +209,13 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
   const content = TEXT_CTORS.has(obj.ctor) && !isEquation && obj.link?.kind !== 'text' ? unquote(obj.args['*'] ?? '') : null; // a text with values is edited in Relationship
   const terms = useStore((s) => (s.selection?.kind === 'object' && s.selection.id === obj.id ? s.selection.terms : undefined));
   const isVector = sig?.vector ?? true;
-  const paramNames = new Set(sig?.params.map((p) => p.name) ?? []);
-  // every vector shape takes these (VMobject's own arguments), even when its signature only says **kwargs (Polygon…)
-  const styleKeys = STYLE_KEYS.filter((k) => isVector || paramNames.has(k) || obj.args[k] !== undefined);
+  const made = useParts(obj.name);
+  const byMethod = sig?.style_by_method ?? [];
+  const editLook = (fn: (h: Styled) => void, key: string) => setObj(obj.id, fn, key);
+  const look: LookProps = { ...lookOf(obj, byMethod, editLook), drawn: made?.look, params: sig?.params };
+  const drawable = obj.ctor !== 'ValueTracker' && obj.ctor !== 'ComplexValueTracker';
+  const base = useStore((s) => s.doc.scene.base);
+  const [query, setQuery] = useState('');
   // Arguments the construction supplies (a segment's start/end, a brace's mobject…) aren't edited here.
   const controlled = new Set(obj.link && !standsAlone(obj) ? CONTROLLED_ARGS[obj.link.kind] ?? [] : []);
 
@@ -213,20 +226,32 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
     renameObject(obj.id, v);
   };
   const center = obj.pos ?? info?.center ?? null;
-  const setPos = (i: 0 | 1, v: number) =>
+  const deep = /ThreeD|ThreeDimensional/.test(base) || !!obj.pos?.[2] || readTilt(obj, 'RIGHT') !== undefined || readTilt(obj, 'UP') !== undefined; // 3D: it can go in and out, and turn any way
+  const argParams = (sig?.params ?? []).filter((p) => !(drawable && styled(p.name, isVector)) && !controlled.has(p.name));
+  const args = Object.fromEntries(Object.entries(obj.args).filter(([k]) => !(drawable && styled(k, isVector)) && !controlled.has(k)));
+  const setArgOf = (k: string, v: string) => setObj(obj.id, (o) => setArg(o.args, k, v), 'arg:' + k);
+  const setPos = (i: 0 | 1 | 2, v: number) =>
     setObj(obj.id, (o) => {
-      const p: [number, number] = o.pos ? [...o.pos] : center ? [...center] : [0, 0];
+      const at = o.pos ?? center ?? [0, 0];
+      const p: [number, number, number] = [at[0], at[1], at[2] ?? 0];
       p[i] = v;
-      o.pos = p;
+      o.pos = p[2] ? p : [p[0], p[1]];
     }, 'pos' + i);
 
+  const search = query.trim().toLowerCase();
   return (
+    <Owner.Provider value={obj.id}>
     <div className="pad">
       <div className="insp-head">
         <Field value={obj.name} onChange={() => undefined} onBlur={commitName} className="mono name" ariaLabel="Object name" />
         <span className="muted">=</span>
         <Field value={obj.ctor} onChange={(v) => setObj(obj.id, (o) => { o.ctor = v; delete o.positional; }, 'ctor')} list="me-mobjects" className="mono" ariaLabel="manim class" />
       </div>
+      <input type="search" className="field setting-search" placeholder={`Find a setting of ${obj.name}…`} aria-label="Find a setting" value={query}
+        onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }} />
+      {search ? (
+        <SettingResults search={search} obj={obj} look={drawable ? look : null} vector={isVector} params={argParams} args={args} onArg={setArgOf} methods={chainSig?.methods ?? []} onMethod={() => setQuery('')} />
+      ) : <>
       {sig?.doc && <p className="doc">{sig.doc}</p>}
       {sig?.unknown && !obj.link && <p className="warn small">Unknown constructor. It will still be passed to Python as written.</p>}
       {!obj.link && <Diagnostics id={obj.id} />}
@@ -245,41 +270,25 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
 
       {isRedraw(obj) ? null : <section className="fx-section">
         <h4>Transform {obj.pos && !isFollow(obj) && <button className="ghost small" title="Let manim position it" onClick={() => setObj(obj.id, (o) => void (o.pos = null), 'pos')}>auto position</button>}</h4>
-        {isFollow(obj) ? <p className="muted small">Position comes from the construction (drag it on the canvas to change it).</p> : <div className="fx-row"><span>Position</span><ScrubNumber value={obj.pos?.[0] ?? center?.[0] ?? null} onChange={(v) => setPos(0, v)} step={0.02} /><ScrubNumber value={obj.pos?.[1] ?? center?.[1] ?? null} onChange={(v) => setPos(1, v)} step={0.02} /></div>}
+        {isFollow(obj) ? <p className="muted small">Position comes from the construction (drag it on the canvas to change it).</p> : <div className="fx-row"><span>Position</span><ScrubNumber value={obj.pos?.[0] ?? center?.[0] ?? null} onChange={(v) => setPos(0, v)} step={0.02} /><ScrubNumber value={obj.pos?.[1] ?? center?.[1] ?? null} onChange={(v) => setPos(1, v)} step={0.02} />{deep && <ScrubNumber value={obj.pos?.[2] ?? 0} onChange={(v) => setPos(2, v)} step={0.02} />}</div>}
         <div className="fx-row"><span>Scale</span><ScrubNumber value={obj.scale ?? 1} min={0.01} step={0.01} precision={3} onChange={(v) => setObj(obj.id, (o) => void (o.scale = v), 'scale')} /></div>
         <div className="fx-row"><span>Stretch</span>
           <ScrubNumber value={obj.stretch?.[0] ?? 1} min={0.01} step={0.01} precision={3} onChange={(v) => setObj(obj.id, (o) => void (o.stretch = [v, o.stretch?.[1] ?? 1]), 'sx')} />
           <ScrubNumber value={obj.stretch?.[1] ?? 1} min={0.01} step={0.01} precision={3} onChange={(v) => setObj(obj.id, (o) => void (o.stretch = [o.stretch?.[0] ?? 1, v]), 'sy')} />
         </div>
         <div className="fx-row"><span>Rotation</span><ScrubNumber value={obj.rotation ?? 0} step={0.5} precision={1} suffix="°" onChange={(v) => setObj(obj.id, (o) => void (o.rotation = v), 'rot')} /></div>
+        {deep && <div className="fx-row"><span><Tip tip={{ title: 'Tilt', text: 'Turns it about the x axis, then about the y axis (3D).', notes: ['In the code: .rotate(30 * DEGREES, axis=RIGHT)'] }}>Tilt x, y</Tip></span>
+          {(['RIGHT', 'UP'] as Tilt[]).map((a) => <ScrubNumber key={a} value={tiltDegrees(obj, a)} step={0.5} precision={1} suffix="°" onChange={(v) => setObj(obj.id, (o) => writeTilt(o, a, v), 'tilt' + a)} />)}
+        </div>}
       </section>}
 
-      {isVector && styleKeys.length > 0 && (
-        <section className="fx-section">
-          <h4>Style</h4>
-          {styleKeys.map((k) => {
-            const p = sig?.params.find((x) => x.name === k);
-            const v = obj.args[k] ?? '';
-            const set = (nv: string) => setObj(obj.id, (o) => setArg(o.args, k, nv), 'arg:' + k);
-            if (isColorKey(k)) return <div key={k} className="param"><span className="pname">{k}</span><ColorField value={v} onChange={set} placeholder={p?.default} /></div>;
-            const num = v === '' ? null : parseFloat(v);
-            const isOpacity = k.endsWith('opacity');
-            return (
-              <label key={k} className="param">
-                <span className="pname">{k}</span>
-                <div className="row">
-                  <input type="range" className="slider" min={0} max={isOpacity ? 1 : 16} step={isOpacity ? 0.01 : 0.5} value={num ?? parseFloat(p?.default ?? '0') ?? 0} onChange={(e) => set(e.target.value)} />
-                  <ScrubNumber value={num !== null && !Number.isNaN(num) ? num : null} placeholder={p?.default ?? '—'} min={0} max={isOpacity ? 1 : undefined} step={isOpacity ? 0.01 : 0.1} onChange={(nv) => set(String(nv))} />
-                </div>
-              </label>
-            );
-          })}
-        </section>
-      )}
+      {drawable && <LookSection {...look} vector={isVector} note={<DeadArguments h={obj} cls={obj.ctor} styleByMethod={byMethod} edit={editLook} />} />}
 
-      <ArgsEditor params={(sig?.params ?? []).filter((p) => !styleKeys.includes(p.name) && !controlled.has(p.name))} args={Object.fromEntries(Object.entries(obj.args).filter(([k]) => !styleKeys.includes(k) && !controlled.has(k)))} hideStar={content !== null || (isEquation && !!obj.eq?.parts?.length)} onChange={(k, v) => setObj(obj.id, (o) => setArg(o.args, k, v), 'arg:' + k)} />
+      <ArgsEditor params={argParams} args={args} hideStar={content !== null || (isEquation && !!obj.eq?.parts?.length)} onChange={setArgOf} />
 
       <ChainEditor title="Method chain" cls={chainCls} chain={obj.chain} placeholder=".set_fill(BLUE, opacity=0.5)" onChange={(v) => setObj(obj.id, (o) => void (o.chain = v), 'chain')} />
+
+      {drawable && made && <PartsSection obj={obj} expr={obj.name} info={made} />}
 
       {(chainSig?.factories?.length ?? 0) > 0 && (
         <section>
@@ -311,9 +320,53 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
         <button title="Save as a reusable construction" onClick={() => setState({ panel: 'save-construction', panelData: [obj.id] })}>Save…</button>
         <button className="danger" onClick={() => deleteSelection()}>Delete</button>
       </div>
+      </>}
     </div>
+    </Owner.Provider>
   );
 }
+
+const tiltDegrees = (obj: SceneObject, axis: Tilt): number | null => {
+  const src = readTilt(obj, axis);
+  const v = src === undefined ? 0 : evalNumber(src);
+  return v === null ? null : (v * 180) / Math.PI;
+};
+
+/** What a search for a setting finds: how it is drawn, its arguments, and the methods it has (a click calls one on it). */
+function SettingResults({ search, obj, look, vector, params, args, onArg, methods, onMethod }: { search: string; obj: SceneObject; look: LookProps | null; vector: boolean;
+  params: Signature['params']; args: Args; onArg: (k: string, v: string) => void; methods: string[]; onMethod: () => void }) {
+  const words = search.split(/[\s_]+/).filter(Boolean);
+  const hit = (...text: (string | undefined)[]) => { const t = text.join(' ').toLowerCase(); return words.every((w) => t.includes(w)); };
+  const looks = look ? (LOOK_KEYS as LookKey[]).filter((k) => styled(k, vector) && hit(k, LOOK_WORDS[k])) : [];
+  const named = params.filter((p) => hit(p.name, p.label));
+  const described = search.length > 3 ? params.filter((p) => !named.includes(p) && hit(p.name, p.doc)) : [];
+  const calls = methods.filter((m) => hit(m));
+  if (!looks.length && !named.length && !described.length && !calls.length) return <p className="muted small">{obj.ctor} has no setting or method like “{search}”.</p>;
+  return (
+    <>
+      {looks.length > 0 && look && <section className="fx-section"><h4>Style</h4>{looks.map((k) => <LookRow key={k} k={k} {...look} />)}</section>}
+      {named.length + described.length > 0 && <section><h4>Arguments</h4><ArgsEditor flat params={[...named, ...described]} args={args} onChange={onArg} /></section>}
+      {calls.length > 0 && (
+        <section>
+          <h4>Methods</h4>
+          <div className="chips">
+            {calls.slice(0, 60).map((m) => <button key={m} className="chip mono" title={`Call .${m}(…) on ${obj.name}`} onClick={() => {
+              setObj(obj.id, (o) => void (o.chain = formatChain([...(parseChain(o.chain) ?? []), { name: m, args: '' }])), 'chain');
+              onMethod();
+            }}>.{m}</button>)}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+/** Other words people look for a style setting by. */
+const LOOK_WORDS: Partial<Record<LookKey, string>> = {
+  color: 'colour gradient', fill_color: 'colour inside gradient', stroke_color: 'colour line border outline gradient', stroke_width: 'thickness line border', fill_opacity: 'transparent alpha',
+  stroke_opacity: 'transparent alpha', opacity: 'transparent alpha', background_stroke_color: 'outline colour', background_stroke_width: 'outline', background_stroke_opacity: 'outline',
+  sheen_factor: 'gloss shine', sheen_direction: 'gloss shine gradient', z_index: 'layer order front behind', cap_style: 'line ends round',
+};
 
 /** Where construct() creates the object, and the comment above it in the code. */
 function CreatedSection({ obj }: { obj: SceneObject }) {
@@ -322,7 +375,14 @@ function CreatedSection({ obj }: { obj: SceneObject }) {
     <section>
       <h4><Tip tip={{ title: 'In the code', text: 'Where construct() creates this object: at the start, or right after a statement. Creating it later matters when it is placed relative to something that moves first (next_to, copy…). It is never created before what it is built from.' }}>In the code</Tip></h4>
       <div className="fx-row wide-row"><span>Created</span>
-        <select className="field" aria-label="Where in construct() it is created" value={obj.after ?? ''} onChange={(e) => setObj(obj.id, (o) => { if (e.target.value) o.after = e.target.value; else delete o.after; }, 'after')}>
+        <select className="field" aria-label="Where in construct() it is created" value={obj.after ?? ''} onChange={(e) => updateDoc((d) => {
+          const o = d.objects.find((x) => x.id === obj.id);
+          if (!o) return;
+          const own = partSteps(d, o).filter((s) => s.id !== e.target.value); // what is set on its parts goes with it
+          if (e.target.value) o.after = e.target.value; else delete o.after;
+          d.timeline = d.timeline.filter((s) => !own.includes(s));
+          d.timeline.splice(setupRange(d, o).from, 0, ...own);
+        })}>
           <option value="">at the start of construct()</option>
           {steps.map((s, i) => <option key={s.id} value={s.id}>after {i + 1}. {stepLabel(s).title.split('\n')[0].slice(0, 48)}</option>)}
         </select>
@@ -333,6 +393,7 @@ function CreatedSection({ obj }: { obj: SceneObject }) {
           else delete o.comment;
         }, 'comment')} />
       </label>
+      <ObjectCode key={obj.id} id={obj.id} />
     </section>
   );
 }
@@ -348,6 +409,45 @@ function addTermsTransform(obj: SceneObject) {
   });
 }
 
+/** What several objects have in common: a change goes to all of them, as one step to undo. */
+function SharedSettings({ objs }: { objs: SceneObject[] }) {
+  const signatures = useStore((s) => s.signatures);
+  const sigs = objs.map((o) => signatures[o.ctor]);
+  useEffect(() => { for (const o of objs) ensureSignature(o.ctor); }, [objs]);
+  const drawn = objs.filter((o) => o.ctor !== 'ValueTracker' && o.ctor !== 'ComplexValueTracker' && !isRedraw(o));
+  if (!drawn.length || sigs.some((s) => !s)) return null;
+  const key = objs.map((o) => o.id).join();
+  const all = (fn: (o: SceneObject, sig?: Signature) => void, what: string) => updateDoc((d) => {
+    for (const o of d.objects) if (drawn.some((x) => x.id === o.id)) fn(o, signatures[o.ctor]);
+  }, `${key}:${what}`);
+  const same = <T,>(get: (o: SceneObject) => T): T | null => (drawn.every((o) => get(o) === get(drawn[0])) ? get(drawn[0]) : null);
+  const vector = sigs.every((s) => s!.vector !== false);
+  const get: LookProps['get'] = (k) => {
+    const each = drawn.map((o) => readLook(o, k));
+    if (each.every((x) => !x)) return undefined;
+    return each.every((x) => x?.src !== undefined && x.src === each[0]?.src) ? each[0] : { by: 'method', mixed: true };
+  };
+  const [first, ...others] = drawn.map((o) => signatures[o.ctor]!);
+  const common = first.params.filter((p) => !styled(p.name, vector) && p.name !== '*' && p.kind !== 'mobject' && others.every((s) => s.params.some((q) => q.name === p.name && q.kind === p.kind)));
+  const own = common.filter((p) => !p.from || drawn.some((o) => o.args[p.name] !== undefined));
+  const args: Args = {};
+  for (const p of own) { const v = same((o) => o.args[p.name]); if (v) args[p.name] = v; }
+  return (
+    <>
+      <section className="fx-section">
+        <h4>Transform</h4>
+        <div className="fx-row"><span>Scale</span><ScrubNumber value={same((o) => o.scale ?? 1)} placeholder="mixed" min={0.01} step={0.01} precision={3} onChange={(v) => all((o) => void (o.scale = v), 'scale')} /></div>
+        <div className="fx-row"><span>Rotation</span><ScrubNumber value={same((o) => o.rotation ?? 0)} placeholder="mixed" step={0.5} precision={1} suffix="°" onChange={(v) => all((o) => void (o.rotation = v), 'rot')} /></div>
+      </section>
+      <LookSection get={get} byMethod={(k) => first.style_by_method?.includes(k) ?? false} vector={vector}
+        set={(k, v) => all((o, sig) => writeLook(o, k, v, sig?.style_by_method), `look:${k}`)} />
+      {own.length > 0 && <section><h4>Arguments they share</h4>
+        {own.map((p) => <ParamField key={p.name} param={same((o) => o.args[p.name]) === null ? { ...p, default: 'mixed' } : p} value={args[p.name] ?? ''} onChange={(v) => all((o) => setArg(o.args, p.name, v), 'arg:' + p.name)} />)}
+      </section>}
+    </>
+  );
+}
+
 function MultiObjectInspector({ ids }: { ids: string[] }) {
   const doc = useStore((s) => s.doc);
   const objs = ids.map((id) => doc.objects.find((o) => o.id === id)!).filter(Boolean);
@@ -356,6 +456,7 @@ function MultiObjectInspector({ ids }: { ids: string[] }) {
       <h3>{objs.length} objects</h3>
       <p className="muted small mono">{objs.map((o) => o.name).join(', ')}</p>
       <ActionsSection ids={ids} />
+      <SharedSettings objs={objs} />
       <div className="row actions">
         <button onClick={() => duplicateObjects(ids)} title="Copies keep links among themselves">Duplicate</button>
         {objs.some(isCoupled) && <button title="Pause their relationships: they stay where they are and can be edited freely" onClick={() => uncoupleObjects(ids)}>Uncouple</button>}
@@ -395,155 +496,6 @@ async function createFrom(owner: string, cls: string, method: string) {
   addObject(`${owner}.${method}`, null, undefined, undefined, initial);
 }
 
-function ArgsEditor({ params, args, onChange, hideStar, title = 'Arguments' }: { params: Param[]; args: Args; onChange: (k: string, v: string) => void; hideStar?: boolean; title?: string }) {
-  const [more, setMore] = useState(false);
-  const [newKey, setNewKey] = useState('');
-  // Starters like Text("Hello") store the first positional argument under "*"; show it in that parameter's field.
-  const alias = !params.some((p) => p.name === '*') && args['*'] !== undefined ? params.find((p) => p.pos === 0) : undefined;
-  const keyOf = (p: Param) => (p === alias ? '*' : p.name);
-  const shown = params.filter((p) => !(hideStar && (p.name === '*' || p === alias)));
-  const primary = shown.filter((p) => !p.from || p.required || p.kind === 'rate_func' || args[keyOf(p)] !== undefined);
-  const inherited = shown.filter((p) => !primary.includes(p));
-  const known = new Set(params.map(keyOf));
-  const extra = Object.keys(args).filter((k) => !known.has(k) && !(hideStar && k === '*'));
-  const field = (p: Param) => <ParamField key={p.name} param={p} value={args[keyOf(p)] ?? ''} siblings={args} onChange={(v) => onChange(keyOf(p), v)} />;
-  return (
-    <section>
-      <h4>{title}</h4>
-      {primary.map(field)}
-      {extra.map((k) => (
-        <ParamField key={k} param={{ name: k, label: k, kind: 'expr', default: '', required: false, annotation: '', from: '' }} value={args[k]} onChange={(v) => onChange(k, v)} onRemove={() => onChange(k, '')} />
-      ))}
-      {inherited.length > 0 && (
-        <>
-          <button className="ghost small" onClick={() => setMore(!more)}>
-            {more ? '▾' : '▸'} {inherited.length} more ({[...new Set(inherited.map((p) => p.from))].join(', ')})
-          </button>
-          {more && inherited.map(field)}
-        </>
-      )}
-      <div className="row">
-        <input className="field mono" placeholder="other_kwarg" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
-        <button className="ghost" disabled={!/^\w+$/.test(newKey)} onClick={() => { onChange(newKey, 'None'); setNewKey(''); }}>+ kwarg</button>
-      </div>
-    </section>
-  );
-}
-
-/** Class whose methods a chain on `name` calls: the object's constructor class, or a sensible base. */
-function useChainClass(name: string | undefined): string {
-  const obj = useStore((s) => s.doc.objects.find((o) => o.name === name));
-  if (name === 'self.camera.frame') return 'ScreenRectangle';
-  if (obj && /^[A-Za-z_]\w*$/.test(obj.ctor)) return obj.ctor;
-  return 'VMobject';
-}
-
-/** Method chain as editable call cards, each with the method's real signature. */
-function ChainEditor({ chain, cls, onChange, title, placeholder, help }: { chain: string; cls: string; onChange: (v: string) => void; title: string; placeholder: string; help?: TipContent }) {
-  const sig = useSignature(cls);
-  const common = useStore((s) => s.catalog?.methods) ?? [];
-  const [raw, setRaw] = useState(false);
-  const calls = parseChain(chain);
-  const methods = sig?.methods ?? common;
-  const top = methods.filter((m) => common.includes(m));
-  const rest = methods.filter((m) => !common.includes(m));
-  const write = (next: Call[]) => onChange(formatChain(next));
-  return (
-    <section>
-      <h4>
-        {help ? <Tip tip={help}>{title}</Tip> : title}{' '}
-        <select className="inline" aria-label="Add a method call" value="" onChange={(e) => e.target.value && write([...(calls ?? []), { name: e.target.value, args: '' }])} disabled={!calls}>
-          <option value="">+ method</option>
-          <optgroup label="Common">{top.map((m) => <option key={m}>{m}</option>)}</optgroup>
-          <optgroup label={`All ${cls} methods`}>{rest.map((m) => <option key={m}>{m}</option>)}</optgroup>
-        </select>
-        <span className="spacer" />
-        <button className={`raw-toggle ${raw || !calls ? 'on' : ''}`} disabled={!calls} title={calls ? 'Edit as Python' : 'This chain is custom Python'} onClick={() => setRaw(!raw)}>{'{}'}</button>
-      </h4>
-      {raw || !calls ? (
-        <Field multiline className="mono" value={chain} placeholder={placeholder} onChange={onChange} />
-      ) : (
-        <>
-          {calls.length === 0 && <p className="muted small">No methods. Add one from the list.</p>}
-          {calls.map((c, i) => (
-            <CallCard key={i} cls={cls} call={c} onChange={(nc) => write(calls.map((x, j) => (j === i ? nc : x)))}
-              onRemove={() => write(calls.filter((_, j) => j !== i))}
-              onUp={i > 0 ? () => write(calls.map((x, j) => (j === i - 1 ? calls[i] : j === i ? calls[i - 1] : x))) : undefined} />
-          ))}
-        </>
-      )}
-    </section>
-  );
-}
-
-function CallCard({ cls, call, onChange, onRemove, onUp }: { cls: string; call: Call; onChange: (c: Call) => void; onRemove: () => void; onUp?: () => void }) {
-  const sig = useSignature(`${cls}.${call.name}`);
-  const [newKey, setNewKey] = useState('');
-  const params = sig?.params ?? [];
-  const { pos, kw } = parseArgs(call.args);
-  // Map positional source onto parameters in order ("*" swallows the rest).
-  const args: Args = {};
-  const positional = params.filter((p) => !p.kwonly);
-  let overflow = false;
-  pos.forEach((src, i) => {
-    const p = positional[Math.min(i, positional.length - 1)];
-    if (!p || (p.name !== '*' && i >= positional.length)) overflow = true;
-    else if (p.name === '*') args['*'] = args['*'] ? `${args['*']}, ${src}` : src;
-    else args[p.name] = src;
-  });
-  for (const [k, v] of kw) args[k] = v;
-  const write = (next: Args) => {
-    const out: string[] = [];
-    const star = params.findIndex((p) => p.name === '*');
-    let i = 0;
-    // Leading required (or pre-*args) parameters stay positional, the rest become keywords.
-    for (; i < positional.length; i++) {
-      const p = positional[i];
-      if (p.name === '*') { if (next['*']) out.push(next['*']); i++; break; }
-      const v = next[p.name];
-      if (star > i && next['*']) { out.push(v || p.default || 'None'); continue; }
-      if (!v || !p.required) break;
-      out.push(v);
-    }
-    const done = new Set(positional.slice(0, i).map((p) => p.name));
-    for (const [k, v] of Object.entries(next)) if (v && k !== '*' && !done.has(k)) out.push(`${k}=${v}`);
-    onChange({ name: call.name, args: out.join(', ') });
-  };
-  const set = (k: string, v: string) => {
-    const next = { ...args };
-    if (v.trim()) next[k] = v;
-    else delete next[k];
-    write(next);
-  };
-  const known = new Set(params.map((p) => p.name));
-  return (
-    <div className="call-card">
-      <div className="call-head">
-        <span className="mono">.{call.name}</span>
-        <span className="spacer" />
-        {onUp && <button className="x-btn" title="Move up" onClick={onUp}>↑</button>}
-        <button className="x-btn" title="Remove" onClick={onRemove}>×</button>
-      </div>
-      {sig?.doc && <p className="doc small">{sig.doc}</p>}
-      {!sig || sig.unknown || overflow ? (
-        <Field className="mono" value={call.args} placeholder="arguments" onChange={(v) => onChange({ name: call.name, args: v })} />
-      ) : (
-        <>
-          {params.map((p) => <ParamField key={p.name} param={p} value={args[p.name] ?? ''} siblings={args} onChange={(v) => set(p.name, v)} />)}
-          {Object.keys(args).filter((k) => !known.has(k)).map((k) => (
-            <ParamField key={k} param={{ name: k, label: k, kind: 'expr', default: '', required: false, annotation: '', from: '' }} value={args[k]} onChange={(v) => set(k, v)} onRemove={() => set(k, '')} />
-          ))}
-          <div className="row">
-            <input className="field mono" placeholder="other_kwarg" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
-            <button className="ghost small" disabled={!/^\w+$/.test(newKey)} onClick={() => { set(newKey, 'None'); setNewKey(''); }}>+ kwarg</button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Hover help for the clip settings that aren't manim arguments. */
 const CLIP_HELP: Record<string, TipContent> = {
   cls: { title: 'Animation', text: 'The manim animation this clip plays. Type or pick another class to switch to it. Arguments the new class doesn’t take must be removed below, or the clip shows an error.' },
   eol: { title: 'Comment at the end of the line', text: 'Written after the statement on its line, as the code had it: self.play(...)  # the reveal.' },
@@ -664,6 +616,7 @@ function ApplySection({ step }: { step: Step }) {
           <Field className="mono" value={target} list="me-targets" ariaLabel="Object" onChange={(v) => setStep(step.id, (s) => void (s.target = v), 'target')} />
         </label>
       </section>
+      <LookSection {...lookOf({ chain: step.chain ?? '' }, [], (fn, key) => setStep(step.id, fn, key))} title="Change its style" />
       <ChainEditor title="Methods" help={CLIP_HELP.methods} cls={cls} chain={step.chain ?? ''} placeholder=".next_to(other, UP)" onChange={(v) => setStep(step.id, (s) => void (s.chain = v), 'chain')} />
       {obj && <KeyframeChannels obj={obj} clip={step.id} />}
       {!obj && target.trim() === CAMERA_NAME && <KeyframeChannels obj={CAMERA} clip={step.id} />}
@@ -1009,6 +962,7 @@ function AnimInspector({ r }: { r: AnimRef }) {
       )}
       {isAnimate && (
         <>
+          <LookSection {...lookOf({ chain: anim.chain ?? '' }, [], (fn, key) => setAnim(anim.id, fn, key))} title="Change its style" />
           <ChainEditor title="Methods to animate" help={CLIP_HELP.methods} cls={targetCls} chain={anim.chain ?? ''} placeholder=".shift(RIGHT * 2).rotate(PI / 2)" onChange={(v) => setAnim(anim.id, (a) => void (a.chain = v), 'chain')} />
           <ArgsEditor title=".animate(…) arguments" params={(sig?.params ?? []).filter((p) => p.name !== 'run_time')} args={anim.args} onChange={(k, v) => setAnim(anim.id, (a) => setArg(a.args, k, v), 'arg:' + k)} />
         </>
@@ -1177,7 +1131,7 @@ function KeyframeChannels({ obj, clip }: { obj: SceneObject; clip?: string }) {
       if (!own.length && obj !== CAMERA) {
         const o = d.objects.find((x) => x.id === obj.id);
         if (!o) return 'The object is gone';
-        setBaseValue(o, ch, v);
+        setBaseValue(o, ch, v, getState().signatures[o.ctor]?.style_by_method);
         return null;
       }
       const r = addKey(d, tl, obj.name, ch, time, v);

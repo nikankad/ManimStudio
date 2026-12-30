@@ -6,7 +6,7 @@
 // yet (just added) is estimated from its arguments until the next measurement arrives.
 
 import { closing, renameIdentifiers } from './pyparse';
-import type { Anim, Args, Marker, MarkerCategory, RunResult, SceneDoc, Step } from './types';
+import type { Anim, Args, Marker, MarkerCategory, RunResult, SceneDoc, SceneObject, Step } from './types';
 
 export const EPS = 1e-6;
 
@@ -466,6 +466,20 @@ export const exprName = (src: string) => src.match(/([A-Z]\w*)\s*\(/)?.[1] ?? 'c
 export const animClass = (a: Anim) => (a.cls === 'expr' ? exprName(a.src ?? '') : a.cls);
 
 /** The variable an expression starts from: `group` of `group[0].submobjects`. */
+/** The steps that set an object up: from where it is made to the next thing that takes time (or a loop, an if…). */
+export function setupRange(d: SceneDoc, obj: SceneObject): { from: number; to: number } {
+  const from = obj.after ? d.timeline.findIndex((s) => s.id === obj.after) + 1 : 0;
+  let to = from;
+  while (to < d.timeline.length && !['play', 'wait', 'block', 'end', 'couple', 'uncouple'].includes(d.timeline[to].kind)) to++;
+  return { from, to };
+}
+
+/** The steps that configure an object's parts as it is set up (`axes.x_axis.set_color(RED)`): they belong with it. */
+export function partSteps(d: SceneDoc, obj: SceneObject): Step[] {
+  const { from, to } = setupRange(d, obj);
+  return d.timeline.slice(from, to).filter((s) => s.kind === 'apply' && rootName(s.target ?? '') === obj.name && s.target!.trim() !== obj.name);
+}
+
 export const rootName = (expr: string) => expr.trim().match(/^[A-Za-z_]\w*/)?.[0] ?? '';
 
 /** Every identifier a step's code reads (targets, arguments, chains, code), outside string literals. */

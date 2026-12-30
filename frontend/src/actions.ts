@@ -7,6 +7,7 @@ import { geoType, graphAxes, isCoupled, type GeoType } from './construct';
 import { meetPoints, MEETS, STRAIGHT } from './intersect';
 import { coupleTo, createLinked, getState, selectedObjectIds, selectObjects, setState, toast, updateDoc, type LinkedSpec } from './store';
 import { pyString } from './pyparse';
+import { xy } from './geometry';
 import type { Link, ObjInfo, Pt, SceneDoc, SceneObject } from './types';
 
 export interface Action {
@@ -229,7 +230,7 @@ export function couplings(dep: SceneObject, srcs: SceneObject[]): Action[] {
   const doc = s.doc;
   const dt = geoType(dep, doc);
   const st = srcs.map((o) => geoType(o, doc));
-  const at = info(dep.id)?.center ?? dep.pos ?? null;
+  const at = info(dep.id)?.center ?? xy(dep.pos);
   const out: Action[] = [];
   const add = (label: string, hint: string, link: Link, patch?: (o: SceneObject) => void) =>
     out.push({ id: `Couple:${dep.id}:${label}`, group: 'Couple', label, hint, run: () => coupleTo(dep.id, link, patch) });
