@@ -1,3 +1,4 @@
+import { group, ungroup } from '../arrange';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, askPath } from '../api';
 import {
@@ -618,6 +619,11 @@ export function useShortcuts() {
       else if (mod && k === 'd') {
         e.preventDefault();
         if (selectedObjectIds().length) duplicateObjects(selectedObjectIds());
+      } else if (mod && k === 'g') {
+        e.preventDefault();
+        const ids = selectedObjectIds();
+        if (e.shiftKey && ids.length === 1) ungroup(ids[0]);
+        else if (!e.shiftKey && ids.length > 1) void group(ids);
       } else if (mod || e.altKey) {
         // Any other Ctrl / ⌘ / Alt combination belongs to the system: ⌘M minimises, Ctrl+= zooms the page…
       } else if (e.key === ' ' && e.shiftKey) {

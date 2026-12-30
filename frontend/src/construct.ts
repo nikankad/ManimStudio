@@ -1,7 +1,7 @@
 // Constructions on the editor side: classification, dependencies and copying.
 // Mirrors mathengine/construct.py, which validates and compiles them.
 
-import { renameIdentifiers } from './pyparse';
+import { renameIdentifiers, splitTop } from './pyparse';
 import type { Link, SceneDoc, SceneObject } from './types';
 
 export type GeoType =
@@ -93,8 +93,56 @@ export function linkParams(link: Link | undefined, doc: SceneDoc): string[] {
   return [...out];
 }
 
+/** Classes that only hold other objects: without one of them they are still a group of the rest. */
+const HOLDS = new Set(['VGroup', 'Group']);
+const TEXTS = /[rRbBuU]?("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g;
+const wordsIn = new Map<string, Set<string>>(); // code already read (asked for on every object, on every change)
+
+/** The other objects an object's own code names: `VGroup(a, b)`, `.next_to(a)`. */
+function namedBy(o: SceneObject, doc: SceneDoc): SceneObject[] {
+  const code = `${Object.values(o.args).join(' ')} ${o.chain}`;
+  if (!/[A-Za-z_]/.test(code)) return [];
+  let used = wordsIn.get(code);
+  if (!used) {
+    if (wordsIn.size > 2000) wordsIn.clear();
+    used = new Set(words(code.replace(TEXTS, '')));
+    wordsIn.set(code, used);
+  }
+  return doc.objects.filter((x) => x !== o && used.has(x.name) && x.name !== o.name);
+}
+
+/** The members of a group written as a plain list of names; null for anything else. */
+export function membersOf(o: SceneObject, doc: SceneDoc): SceneObject[] | null {
+  if (!HOLDS.has(o.ctor.trim()) || !o.args['*']) return null;
+  const out = splitTop(o.args['*']).filter(Boolean).map((n) => doc.objects.find((x) => x.name === n));
+  return out.length && out.every(Boolean) ? (out as SceneObject[]) : null;
+}
+
+/** The group that arranges an object (in a row, a grid…): moving the object itself changes nothing. */
+export const arrangerOf = (o: SceneObject, doc: SceneDoc): SceneObject | undefined =>
+  doc.objects.find((g) => /\.arrange(_in_grid)?\s*\(/.test(g.chain) && membersOf(g, doc)?.includes(o));
+
+/** Take objects out of the groups that hold them (one left with nothing keeps its list, and goes with them). */
+export function leaveGroups(doc: SceneDoc, ids: Set<string>): void {
+  const names = new Set(doc.objects.filter((o) => ids.has(o.id)).map((o) => o.name));
+  for (const o of doc.objects) {
+    if (ids.has(o.id) || !HOLDS.has(o.ctor.trim()) || !o.args['*']) continue;
+    const items = splitTop(o.args['*']).filter(Boolean);
+    const rest = items.filter((x) => !names.has(x));
+    if (rest.length && rest.length < items.length) o.args['*'] = rest.join(', ');
+  }
+}
+
+/** What can't be made any more without `ids`: what is built from them, or names them in its code. */
+export function brokenBy(doc: SceneDoc, ids: string[]): SceneObject[] {
+  const d = { ...doc, objects: doc.objects.map((o) => ({ ...o, args: { ...o.args } })) };
+  leaveGroups(d, new Set(ids));
+  return dependentsOf(d, ids, false);
+}
+
 /**
- * Everything an object structurally depends on: link sources, parameters and the owner of a factory constructor (axes in axes.plot).
+ * Everything an object structurally depends on: link sources, parameters, the owner of a factory constructor (axes in axes.plot)
+ * and the objects its own code names.
  * `paused: false` leaves out the sources of uncoupled objects that stand alone (they don't need them).
  */
 export function objectDeps(o: SceneObject, doc: SceneDoc, paused = true): string[] {
@@ -109,6 +157,7 @@ export function objectDeps(o: SceneObject, doc: SceneDoc, paused = true): string
     const owner = doc.objects.find((x) => x.name === f[1]);
     if (owner) ids.add(owner.id);
   }
+  for (const x of namedBy(o, doc)) ids.add(x.id);
   ids.delete(o.id);
   return [...ids];
 }

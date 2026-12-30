@@ -364,15 +364,51 @@ function Control({ param, value, onChange, placeholder, siblings }: { param: Par
         </div>
       );
     case 'function':
-      return (
-        <div className="row">
-          <Field value={value} onChange={onChange} placeholder={param.template ?? placeholder} className="mono" />
-          {!value && param.template && <button className="ghost small" title={`Insert ${param.template}`} onClick={() => onChange(param.template!)}>λ</button>}
-        </div>
-      );
+      return <FunctionField value={value} onChange={onChange} template={param.template} placeholder={placeholder} />;
     default:
       return <Field value={value} onChange={onChange} placeholder={placeholder} className="mono" />;
   }
+}
+
+const COMPONENTS = ['x', 'y', 'z'];
+
+/** `lambda t: np.array([a, b, c])`: what it is given, and its result (a point: each coordinate); null for anything else. */
+function readLambda(src: string): { args: string; parts: string[]; wrap: [string, string] | null } | null {
+  const m = src.trim().match(/^lambda\b\s*([\w\s,]*):\s*([\s\S]+)$/);
+  if (!m) return null;
+  const body = m[2].trim();
+  const point = body.match(/^(np\.array\(\s*\[|\[|\()([\s\S]*?)(\]\s*\)|\]|\))$/);
+  const parts = point && point[1].includes('[') === point[3].includes(']') && parseList(body);
+  return parts && parts.length >= 2 && parts.length <= 3 ? { args: m[1].trim(), parts, wrap: [point![1], point![3]] } : { args: m[1].trim(), parts: [body], wrap: null };
+}
+
+/** Maths as it is written by hand, as numpy: sin(x)^2 → np.sin(x)**2. Code that already says np. or m. stays. */
+const FUNCS = 'sin|cos|tan|sinh|cosh|tanh|arcsin|arccos|arctan|exp|sqrt|log|abs|floor|ceil|sign';
+export const asNumpy = (s: string) => /["']/.test(s) ? s : s.replace(new RegExp(`(?<![\\w.])(${FUNCS})\\s*\\(`, 'g'), 'np.$1(').replace(/(?<![\w.])ln\s*\(/g, 'np.log(').replace(/(?<![\w.])pi\b/g, 'np.pi').replace(/\s*\^\s*/g, '**');
+
+/** A function: a box for its result (one for each coordinate of a point), or all of it as code. */
+function FunctionField({ value, onChange, template, placeholder }: { value: string; onChange: (v: string) => void; template?: string; placeholder: string }) {
+  const [code, setCode] = useState(false);
+  const fn = code ? null : readLambda(value);
+  if (!fn) return (
+    <div className="row">
+      <Field value={value} onChange={onChange} placeholder={template ?? placeholder} className="mono" />
+      {!value && template && <button className="ghost small" title={`Insert ${template}`} onClick={() => onChange(template)}>λ</button>}
+      {code && <button className="ghost small" title="Back to its parts" onClick={() => setCode(false)}>ƒ</button>}
+    </div>
+  );
+  const write = (parts: string[]) => onChange(`lambda ${fn.args}: ${fn.wrap ? fn.wrap[0] + parts.join(', ') + fn.wrap[1] : parts[0]}`.replace('lambda :', 'lambda:'));
+  return (
+    <div className="fn-field">
+      {fn.parts.map((p, i) => (
+        <div key={i} className="row">
+          <span className="mono muted small">{fn.wrap ? `${COMPONENTS[i]}(${fn.args})` : `ƒ(${fn.args})`} =</span>
+          <Field value={p} onChange={(v) => v.trim() && write(fn.parts.map((x, k) => (k === i ? asNumpy(v.trim()) : x)))} className="mono" ariaLabel={fn.wrap ? `${COMPONENTS[i]} of ${fn.args}` : `Result for ${fn.args}`} />
+          {i === 0 && <button className="ghost small" title="All of it as code" onClick={() => setCode(true)}>{'{}'}</button>}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function NumberControl({ param, value, onChange, placeholder }: { param: Param; value: string; onChange: (v: string) => void; placeholder: string }) {
@@ -474,7 +510,7 @@ function MobjectsField({ value, onChange, star, accepts }: { value: string; onCh
     <div className="chips">
       {names.length === 0 && <span className="muted small">{accepts?.length ? `no ${accepts.slice(0, 3).join('/')} objects yet` : 'no objects yet'}</span>}
       {names.map((n) => <button key={n} className={`chip ${items.includes(n) ? 'on' : ''}`} onClick={() => toggle(n)}>{n}</button>)}
-      <AddShape onAdd={(src) => onChange(star ? [...items, src].join(', ') : `[${[...items, src].join(', ')}]`)} />
+      <AddShape loops onAdd={(src) => onChange(star ? [...items, src].join(', ') : `[${[...items, src].join(', ')}]`)} />
     </div>
   );
 }

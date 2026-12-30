@@ -1,11 +1,11 @@
 import { createContext, useContext, useState } from 'react';
-import { formatMade, parseMade, readArgs, writeArgs, type Made } from '../made';
+import { formatEach, formatMade, parseEach, parseMade, readArgs, writeArgs, type Made } from '../made';
 import { parseList, splitTop } from '../pyparse';
 import { asOneEdit, getState, uid, uniqueName, updateDoc, useSignature, useStore } from '../store';
 import type { Args } from '../types';
 import { ArgsEditor, ChainEditor } from './Arguments';
 import { DeadArguments, LOOK_KEYS, LookSection, lookOf } from './Look';
-import { Field } from './ParamField';
+import { Field, ScrubNumber } from './ParamField';
 
 // Shapes made inside another's arguments, `VGroup(Square(), Dot(UP))`: each a card with the same settings as an
 // object of its own.
@@ -21,8 +21,8 @@ export function isMade(src: string): boolean {
   return !!m && !!getState().catalog?.mobjects.some((e) => e.name === m.ctor);
 }
 
-/** Whether a list of objects can be edited item by item (not `*[Dot() for …]`). */
-export const listable = (items: string[] | null) => !!items && items.every((x) => !x.startsWith('*') && !/\sfor\s[\s\S]*\sin\s/.test(x));
+/** Whether a list of objects can be edited item by item: objects, shapes, and shapes made in a loop. */
+export const listable = (items: string[] | null) => !!items && items.every((x) => !!parseEach(x) || (!x.startsWith('*') && !/\sfor\s[\s\S]*\sin\s/.test(x)));
 
 /** The code of a new `ctor`, with what it can't do without. */
 function fresh(ctor: string): string {
@@ -31,11 +31,12 @@ function fresh(ctor: string): string {
   return `${ctor}(${args.map(([k, v]) => (k === '*' ? v : `${k}=${v}`)).join(', ')})`;
 }
 
-export function AddShape({ onAdd, label = '+ shape' }: { onAdd: (src: string) => void; label?: string }) {
+export function AddShape({ onAdd, label = '+ shape', loops }: { onAdd: (src: string) => void; label?: string; loops?: boolean }) {
   const all = useStore((s) => s.catalog?.mobjects) ?? [];
   return (
-    <select className="inline" aria-label="Make a new shape here" value="" onChange={(e) => e.target.value && onAdd(fresh(e.target.value))}>
+    <select className="inline" aria-label="Make a new shape here" value="" onChange={(e) => e.target.value && onAdd(e.target.value === '*' ? '*[Dot().shift(i * RIGHT) for i in range(5)]' : fresh(e.target.value))}>
       <option value="">{label}</option>
+      {loops && <option value="*">Several, in a loop…</option>}
       <optgroup label="Common">{COMMON.map((c) => <option key={c}>{c}</option>)}</optgroup>
       <optgroup label="All">{all.filter((m) => !COMMON.includes(m.name)).map((m) => <option key={m.name}>{m.name}</option>)}</optgroup>
     </select>
@@ -96,17 +97,44 @@ export function MadeCard({ value, onChange, onRemove, onUp }: { value: string; o
   );
 }
 
+/** Shapes made in a loop: how many (or over what), and the shape each time round, whose settings can use the counter. */
+function EachCard({ value, onChange, onRemove }: { value: string; onChange: (v: string) => void; onRemove: () => void }) {
+  const e = parseEach(value)!;
+  const set = (next: Partial<typeof e>) => onChange(formatEach({ ...e, ...next }));
+  const count = e.over.match(/^range\(\s*(\d+)\s*\)$/);
+  return (
+    <div className="made-card each-card">
+      <div className="call-head">
+        <span className="small">{count ? 'Repeat' : 'For each'}</span>
+        {count && <><ScrubNumber value={Number(count[1])} min={0} step={0.1} precision={0} onChange={(n) => set({ over: `range(${Math.round(n)})` })} /><span className="muted small nowrap" title={`${e.vars} is 0 the first time, then 1, 2…`}>times, counter</span></>}
+        <Field className="mono num" value={e.vars} onChange={(v) => /^[A-Za-z_][\w\s,()]*$/.test(v) && set({ vars: v })} ariaLabel="Counter" />
+        {!count && <><span className="muted small">in</span><Field className="mono" value={e.over} onChange={(v) => v.trim() && set({ over: v })} ariaLabel="What it goes over" /></>}
+        <span className="spacer" />
+        {count && <button className="x-btn" title={`Over something else: ${e.over} as code`} aria-label="Loop over something else" onClick={() => set({ over: `[${Array.from({ length: Math.min(12, Number(count[1])) }, (_, i) => i).join(', ')}]` })}>{'{}'}</button>}
+        <button className="x-btn" title="Remove" aria-label="Remove these shapes" onClick={onRemove}>×</button>
+      </div>
+      <Owner.Provider value={null}>{/* (one made in a loop can't be an object of its own) */}
+        {isMade(e.body) ? <MadeCard value={e.body} onChange={(v) => set({ body: v })} /> : <Field multiline className="mono" value={e.body} onChange={(v) => v.trim() && set({ body: v })} ariaLabel="What is made each time" />}
+      </Owner.Provider>
+      <p className="muted small">Any setting can use <code>{e.vars}</code>, as in <code>.shift({e.vars.split(',')[0].trim()} * RIGHT)</code>.</p>
+    </div>
+  );
+}
+
 /** A list of objects where some are made right there: each in its place, the first drawn at the back. */
 export function ShapeList({ value, onChange, star, names }: { value: string; onChange: (v: string) => void; star: boolean; names: string[] }) {
   const items = (star ? splitTop(value) : parseList(value) ?? []).filter(Boolean);
   const write = (next: string[]) => onChange(next.length ? (star ? next.join(', ') : `[${next.join(', ')}]`) : '');
   const free = names.filter((n) => !items.includes(n));
+  const whole = !star && items.length === 1 && !items[0].startsWith('*') ? parseEach(value) : null; // [Dot() for i in range(5)], all of the list
+  if (whole) return <div className="list-field shape-list"><EachCard value={value} onChange={onChange} onRemove={() => onChange('')} /></div>;
   return (
     <div className="list-field shape-list">
       {items.map((it, i) => {
         const set = (v: string) => write(v.trim() ? items.map((x, k) => (k === i ? v : x)) : items.filter((_, k) => k !== i));
         const remove = () => write(items.filter((_, k) => k !== i));
         const up = i > 0 ? () => write(items.map((x, k) => (k === i - 1 ? items[i] : k === i ? items[i - 1] : x))) : undefined;
+        if (it.startsWith('*') && parseEach(it)) return <EachCard key={i} value={it} onChange={set} onRemove={remove} />;
         if (isMade(it)) return <MadeCard key={i} value={it} onChange={set} onRemove={remove} onUp={up} />;
         return (
           <div key={i} className="row list-row">
@@ -117,7 +145,7 @@ export function ShapeList({ value, onChange, star, names }: { value: string; onC
         );
       })}
       <div className="row">
-        <AddShape onAdd={(src) => write([...items, src])} />
+        <AddShape loops onAdd={(src) => write([...items, src])} />
         {free.length > 0 && (
           <select className="inline" aria-label="Put an object of the scene in" value="" onChange={(e) => e.target.value && write([...items, e.target.value])}>
             <option value="">+ object</option>

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { currentActions, type Action } from '../actions';
 import { FOLLOW_KINDS, geoType, graphAxes, isCoupled, isFollow, isRedraw, literal, ownsPosition, soleParam, standsAlone } from '../construct';
-import { dist, dragHandle, freeShape, handlesOf, nearestOnPath, nearestOnSegment, shapeCenter, writeShape, type Shape } from '../geometry';
+import { cameraAt, is3D, moveCamera, setCamera } from '../camera';
+import { dist, dragHandle, freeShape, handlesOf, isClosed, nearestOnPath, nearestOnSegment, pathCode, shapeCenter, simplify, writeShape, type Shape } from '../geometry';
+import { useParts } from '../parts';
+import { onLevel, raised, seen } from '../view3d';
 import { meetSnaps, type MeetSnap } from '../intersect';
 import {
-  addAnimation, addObject, animateParam, commitEdit, commitTransform, createLinked, deleteSelection, detachObjects, duplicateObjects, coupleObjects, uncoupleObjects, editPoints, fmt, fps,
+  addAnimation, addObject, addShape, animateParam, commitEdit, commitTransform, createLinked, deleteSelection, detachObjects, duplicateObjects, coupleObjects, uncoupleObjects, editPoints, fmt, fps,
   clearRange, playbackAt, playRange, setRangePoint, workArea,
   frameSnap, getState, previewEdit, previewTransform, requestFrame, selectedObjectIds, selectObjects, sequenceEnd, setPlaying, setPreviewWidth, setState,
-  timecode, toast, toggleObjectSelection, type TransformDelta, useStore,
+  timecode, toast, toggleObjectSelection, type Center, type TransformDelta, useStore,
 } from '../store';
 import type { ObjInfo, Pt, SceneDoc, SceneObject, Tool } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
@@ -19,7 +22,7 @@ interface Drag {
   id: string;
   handle: Handle;
   start: [number, number];
-  center: [number, number];
+  center: Center;
   box: Box;
   delta: TransformDelta;
   moved: boolean;
@@ -59,11 +62,14 @@ export const TOOLS: { tool: Tool; key: string; label: string; icon: string; hint
   { tool: 'circle', key: '5', label: 'Circle', icon: '◯', hint: 'Circle (5): click the center, then a point on the circle.' },
   { tool: 'rect', key: '6', label: 'Rectangle', icon: '▭', hint: 'Rectangle (6): click two opposite corners.' },
   { tool: 'polygon', key: '7', label: 'Polygon', icon: '⬠', hint: 'Polygon (7): click the vertices; click the first one, double-click or press Enter to finish.' },
+  { tool: 'curve', key: '8', label: 'Curve', icon: '〰', hint: 'Curve (8): click the points it goes through (double-click or Enter to finish, click the first one to close it), or hold the button and draw it by hand.' },
 ];
+const ORBIT = { tool: 'orbit' as Tool, key: '9', label: 'Turn the view', icon: '⟲', hint: 'Turn the view (9): drag to look from elsewhere. With Record on, the camera moves there from the playhead on.' };
 
 const ENTRY_HINT: Record<Tool, string[]> = {
   select: [], point: ['x, y'], line: ['x, y of start', 'x, y of end'], arrow: ['x, y of start', 'x, y of end'],
   circle: ['x, y of center', 'radius'], rect: ['x, y of a corner', 'width, height'], polygon: ['x, y of next vertex'],
+  curve: ['x, y of next point'], orbit: [],
 };
 
 /** The preview video that failed to play (told once). */
@@ -91,6 +97,9 @@ export function Viewport() {
   const [draft, setDraftState] = useState<Draft | null>(null);
   // Clicks can arrive faster than re-renders: the ref is the source of truth for the drawing in progress.
   const draftRef = useRef<Draft | null>(null);
+  const strokeRef = useRef<Pt[] | null>(null); // a curve being drawn by hand
+  const [stroke, setStroke] = useState<Pt[] | null>(null);
+  const orbitRef = useRef<{ x: number; y: number; phi: number; theta: number; to: { phi: number; theta: number } | null } | null>(null);
   const setDraft = (d: Draft | null) => {
     draftRef.current = d;
     setDraftState(d);
@@ -116,17 +125,20 @@ export function Viewport() {
   useEffect(() => requestFrame(), [size.w]);
   useEffect(() => setDraft(null), [tool]);
 
-  // Tool shortcuts (1–7), Enter finishes a polygon, Escape cancels a drawing.
+  // Tool shortcuts (1–9), Enter finishes a polygon or a curve, Escape cancels a drawing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = TOOLS.find((x) => x.key === e.key);
+      const t = [...TOOLS, ...(is3D(getState().doc) ? [ORBIT] : [])].find((x) => x.key === e.key);
       if (t) {
         setState({ tool: t.tool });
         e.preventDefault();
       } else if (e.key === 'Enter' && draft?.tool === 'polygon' && draft.points.length >= 3) {
         finishPolygon(draft.points);
+        e.preventDefault();
+      } else if (e.key === 'Enter' && draft?.tool === 'curve' && draft.points.length >= 2) {
+        finishCurve(draft.points.map((p) => p.pt));
         e.preventDefault();
       } else if (e.key === 'Escape' && (draft || getState().tool !== 'select')) {
         if (draft) setDraft(null);
@@ -178,6 +190,7 @@ export function Viewport() {
   }, [time, playing, showVideo]);
 
   const cam = frame?.camera ?? { center: [0, 0] as [number, number], width: 8 * aspect, height: 8 };
+  const view = frame?.camera?.view?.turned ? frame.camera.view : null; // a 3D scene seen from somewhere else than the front
   const toPx = (x: number, y: number): [number, number] => [
     ((x - cam.center[0]) / cam.width + 0.5) * size.w,
     (0.5 - (y - cam.center[1]) / cam.height) * size.h,
@@ -190,12 +203,15 @@ export function Viewport() {
     const r = el.getBoundingClientRect();
     return toScene(e.clientX - r.left, e.clientY - r.top);
   };
+  /** Where a point of the x–y plane is drawn, and what point of it is under the pointer (3D: the view can be turned). */
+  const floorPx = (x: number, y: number): [number, number] => (view ? toPx(...seen(view, cam.center, [x, y, 0])) : toPx(x, y));
+  const floorPoint = (p: Pt): Pt | null => (view ? onLevel(view, cam.center, p) : p);
   const unit = cam.width / size.w; // scene units per pixel
   const snapPt = ([x, y]: [number, number]): [number, number] =>
     snap ? [Math.round(x * 4) / 4, Math.round(y * 4) / 4] : [Math.round(x * 100) / 100, Math.round(y * 100) / 100];
 
   const objects = frame?.objects ?? [];
-  const visible = objects.filter((o) => o.visible && o.box);
+  const visible = objects.filter((o) => (o.visible || o.shown) && o.box);
   const objOf = (id: string) => doc.objects.find((o) => o.id === id);
   const infoOf = (id: string) => objects.find((o) => o.id === id);
 
@@ -267,6 +283,14 @@ export function Viewport() {
   const selectedId = selection?.kind === 'object' ? selection.id : null;
   const selInfo = visible.find((o) => o.id === selectedId);
   const selObj = selectedId ? objOf(selectedId) : undefined;
+  // what the selected object is made of, to click into it
+  const selectedPart = selection?.kind === 'object' ? selection.part : undefined;
+  const looking = tool === 'select' && selObj && !playing && !isRedraw(selObj) && !/ValueTracker/.test(selObj.ctor) ? selObj.name : '';
+  const top = useParts(looking);
+  const partInside = useParts(selectedPart ? looking : '', selectedPart ?? looking);
+  const inside = selectedPart ? partInside : top;
+  const deeperRef = useRef(false);
+  const chosen = selectedPart && partInside?.box && partInside.whole && selectedId ? { object: selectedId, box: partInside.box, whole: partInside.whole } : null;
   const timelineError = useStore((s) => s.timeline?.error);
   const error = frame?.error ?? timelineError; // a failure later in the scene shows even while the playhead is before it
 
@@ -322,6 +346,14 @@ export function Viewport() {
     void addObject('Polygon', null, undefined, undefined, { '*': pts.map((p) => fmtV(p.pt)).join(', ') });
   }
 
+  function finishCurve(pts: Pt[], byHand = false) {
+    setDraft(null);
+    const vs = pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-3);
+    if (vs.length < 2) return;
+    if (byHand && vs.length > 3 && dist(vs[0], vs[vs.length - 1]) < 14 * unit) vs[vs.length - 1] = vs[0]; // it came back to where it began
+    addShape({ ctor: 'VMobject', name: 'curve', args: { color: 'YELLOW' }, chain: pathCode(vs, true) });
+  }
+
   /** Feed one click (or exact entry) to the active drawing tool. */
   const toolClick = (s: Snap, dbl = false) => {
     const draft = draftRef.current;
@@ -344,6 +376,12 @@ export function Viewport() {
       case 'polygon': {
         const first = draft?.points[0];
         if (first && draft!.points.length >= 3 && (dist(first.pt, s.pt) < 10 * unit || dbl)) return finishPolygon(draft!.points);
+        return setDraft({ tool, points: pts });
+      }
+      case 'curve': {
+        const first = draft?.points[0];
+        if (first && draft!.points.length >= 3 && dist(first.pt, s.pt) < 10 * unit) return finishCurve([...draft!.points.map((p) => p.pt), first.pt]);
+        if (dbl && draft && draft.points.length >= 2) return finishCurve(draft.points.map((p) => p.pt));
         return setDraft({ tool, points: pts });
       }
     }
@@ -383,11 +421,21 @@ export function Viewport() {
       setGeoDrag({ id: info.id, handle: 'move', start: localPoint(e, svg), moved: false, last: localPoint(e, svg) });
       return;
     }
-    setDrag({ id: info.id, handle, start: localPoint(e, svg), center, box: b, delta: {}, moved: false });
+    setDrag({ id: info.id, handle, start: localPoint(e, svg), center: info.z ? [center[0], center[1], info.z] : center, box: b, delta: {}, moved: false });
   };
 
   const computeDelta = (d: Drag, p: [number, number], shift: boolean): TransformDelta => {
-    const [cx, cy] = d.center;
+    const [cx, cy, cz = 0] = d.center;
+    if (d.handle === 'move' && view) {
+      // along the level it is on; with Shift (or when that is seen edge-on) up and down
+      const a = onLevel(view, cam.center, d.start, cz), b = onLevel(view, cam.center, p, cz);
+      if (shift || !a || !b) {
+        const up = raised(view, [p[0] - d.start[0], p[1] - d.start[1]]);
+        return { lift: snap ? Math.round((cz + up) * 4) / 4 - cz : Math.round(up * 100) / 100 };
+      }
+      const to = snapPt([cx + b[0] - a[0], cy + b[1] - a[1]]);
+      return { move: [to[0] - cx, to[1] - cy] };
+    }
     if (d.handle === 'move') {
       let dx = p[0] - d.start[0], dy = p[1] - d.start[1];
       if (shift) {
@@ -422,6 +470,11 @@ export function Viewport() {
     const [cx, cy] = d.center;
     const [x0, y0, x1, y1] = d.box;
     const t = d.delta;
+    if (view && (t.move || t.lift)) {
+      const z = d.center[2] ?? 0;
+      const a = seen(view, cam.center, [cx, cy, z]), b = seen(view, cam.center, [cx + (t.move?.[0] ?? 0), cy + (t.move?.[1] ?? 0), z + (t.lift ?? 0)]);
+      return [x0 + b[0] - a[0], y0 + b[1] - a[1], x1 + b[0] - a[0], y1 + b[1] - a[1]];
+    }
     if (t.move) return [x0 + t.move[0], y0 + t.move[1], x1 + t.move[0], y1 + t.move[1]];
     const sx = (t.scale ?? 1) * (t.stretch?.[0] ?? 1), sy = (t.scale ?? 1) * (t.stretch?.[1] ?? 1);
     return [cx + (x0 - cx) * sx, cy + (y0 - cy) * sy, cx + (x1 - cx) * sx, cy + (y1 - cy) * sy];
@@ -429,6 +482,7 @@ export function Viewport() {
 
   const deltaLabel = (d: Drag) => {
     const t = d.delta;
+    if (t.lift !== undefined) return `z = ${fmt((d.center[2] ?? 0) + t.lift)}`;
     if (t.move) return `(${fmt(d.center[0] + t.move[0])}, ${fmt(d.center[1] + t.move[1])})`;
     if (t.rotate !== undefined) return `${fmt(t.rotate)}°`;
     if (t.scale !== undefined) return `×${fmt(t.scale)}`;
@@ -562,7 +616,7 @@ export function Viewport() {
 
   /** Handles shown for the selected object: its defining parameters or its construction's inputs. */
   const geoHandles = (o: SceneObject | undefined, info: ObjInfo | undefined): { id: string; pt: Pt; title: string; kind: 'geo' | 'src' | 'bound' }[] => {
-    if (!o || !info) return [];
+    if (!o || !info || view) return []; // (their places are those seen from the front)
     if (!o.link || standsAlone(o)) {
       const shape = freeShape(o);
       if (!shape || shape.kind === 'point') return [];
@@ -613,9 +667,18 @@ export function Viewport() {
     setMenu(null);
     const svg = e.currentTarget;
     const p = localPoint(e, svg);
+    if (tool === 'orbit') {
+      svg.setPointerCapture(e.pointerId);
+      const now = cameraAt(getState().doc, getState().time).values, at = frame?.camera?.view;
+      orbitRef.current = { x: e.clientX, y: e.clientY, phi: now.phi ?? at?.phi ?? 0, theta: now.theta ?? at?.theta ?? -90, to: null };
+      return;
+    }
     if (tool !== 'select') {
       svg.setPointerCapture(e.pointerId);
-      return toolClick(snapTo(p), e.detail >= 2);
+      const at = floorPoint(p);
+      if (!at) return toast('The x–y plane is seen edge-on here: turn the view to draw on it');
+      if (tool === 'curve' && !draftRef.current) strokeRef.current = [at];
+      return toolClick(snapTo(at), e.detail >= 2);
     }
     const hit = hitTest(p);
     if (!hit) {
@@ -634,13 +697,34 @@ export function Viewport() {
         return;
       }
     }
+    deeperRef.current = selectedId === hit.id && !hit.parts?.length;
     if (!selIds.includes(hit.id) || selIds.length > 1) selectObjects([hit.id]);
     beginDrag(e, hit, 'move');
   };
 
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const p = localPoint(e, e.currentTarget);
-    if (tool !== 'select') return setCursor(snapTo(p));
+    if (tool === 'orbit') {
+      const o = orbitRef.current;
+      if (!o) return;
+      const to = { phi: Math.round(Math.max(0, Math.min(180, o.phi - (e.clientY - o.y) * 0.4))), theta: Math.round(o.theta - (e.clientX - o.x) * 0.4) };
+      if (to.phi === (o.to ?? o).phi && to.theta === (o.to ?? o).theta) return;
+      o.to = to;
+      return previewEdit((d) => setCamera(d, getState().time, to));
+    }
+    if (tool !== 'select') {
+      const at = floorPoint(p);
+      if (!at) return setCursor(null);
+      const line = strokeRef.current;
+      if (line && e.buttons & 1) {
+        if (dist(line[line.length - 1], at) > 3 * unit) {
+          strokeRef.current = [...line, at];
+          setStroke(strokeRef.current);
+        }
+        return;
+      }
+      return setCursor(snapTo(at));
+    }
     if (marquee) {
       const box: Box = [Math.min(marquee.a[0], p[0]), Math.min(marquee.a[1], p[1]), Math.max(marquee.a[0], p[0]), Math.max(marquee.a[1], p[1])];
       const inside = visible.filter((o) => o.box![0] >= box[0] && o.box![2] <= box[2] && o.box![1] >= box[1] && o.box![3] <= box[3]).map((o) => o.id);
@@ -659,7 +743,24 @@ export function Viewport() {
     setDrag({ ...drag, delta, moved });
   };
 
-  const onUp = () => {
+  const onUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (orbitRef.current) {
+      const { to } = orbitRef.current;
+      orbitRef.current = null;
+      if (!to) return;
+      setState({ previewDoc: null });
+      if (getState().record) moveCamera(to);
+      else commitEdit((d) => setCamera(d, getState().time, to));
+      return;
+    }
+    if (strokeRef.current) {
+      const line = strokeRef.current;
+      strokeRef.current = null;
+      setStroke(null);
+      // one press and a long enough way: drawn by hand (else it was a click, the first point)
+      if (line.reduce((t, p, i) => (i ? t + dist(p, line[i - 1]) : 0), 0) > 24 * unit) return finishCurve(simplify(line, 2.5 * unit).map((p) => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100]), true);
+      return;
+    }
     if (marquee) setMarquee(null);
     if (geoDrag) {
       if (geoDrag.moved) {
@@ -679,8 +780,30 @@ export function Viewport() {
       setGeoDrag(null);
     }
     if (drag?.moved) commitTransform(drag.id, drag.delta, drag.center);
-    else if (drag) setState({ previewDoc: null });
+    else if (drag) {
+      setState({ previewDoc: null });
+      if (deeperRef.current) goInto(localPoint(e, e.currentTarget));
+    }
+    deeperRef.current = false;
     setDrag(null);
+  };
+
+  /** Another click on the selected object: the part of it under the pointer, then the part of that one. */
+  const goInto = (p: Pt) => {
+    if (!selObj || !selInfo?.box || view) return;
+    const under = (info: typeof inside) => {
+      if (!info?.whole) return undefined;
+      const from = info.whole, to = selInfo.box!;
+      const at = (v: number, i: 0 | 1) => (from[i + 2] - from[i] > 1e-6 ? from[i] + ((v - to[i]) / Math.max(1e-6, to[i + 2] - to[i])) * (from[i + 2] - from[i]) : from[i]);
+      const q: Pt = [at(p[0], 0), at(p[1], 1)];
+      const tol = 5 * unit;
+      return info.parts.filter((x) => x.box && q[0] >= x.box[0] - tol && q[0] <= x.box[2] + tol && q[1] >= x.box[1] - tol && q[1] <= x.box[3] + tol).sort((a, b) => area(a.box!) - area(b.box!))[0];
+    };
+    const part = under(inside) ?? (selectedPart ? under(top) : undefined);
+    if (!part) return selectedPart ? selectObjects([selObj.id]) : undefined;
+    const own = part.object && doc.objects.find((x) => x.name === part.object);
+    if (own) return selectObjects([own.id]);
+    setState({ selection: { kind: 'object', id: selObj.id, part: part.expr }, partBox: null });
   };
 
   const startHandleDrag = (e: React.PointerEvent, id: string, handle: string) => {
@@ -693,6 +816,11 @@ export function Viewport() {
       const shape = freeShape(o);
       if (shape?.kind === 'polygon' && shape.vertices.length > 3) {
         commitEdit((d) => writeShape(d.objects.find((x) => x.id === id)!, { ...shape, vertices: shape.vertices.filter((_, i) => `v${i}` !== handle) }));
+      }
+      if (shape?.kind === 'path') {
+        const closed = isClosed(shape.vertices);
+        const rest = (closed ? shape.vertices.slice(0, -1) : shape.vertices).filter((_, i) => `v${i}` !== handle);
+        if (rest.length >= 2) commitEdit((d) => writeShape(d.objects.find((x) => x.id === id)!, { ...shape, vertices: closed && rest.length > 2 ? [...rest, rest[0]] : rest }));
       }
       return;
     }
@@ -725,11 +853,11 @@ export function Viewport() {
         <button className="ghost small tab-btn" title="The same scene as manim code" onClick={() => setState({ centerTab: 'code' })}>Code</button>
         {record && <span className="rec-badge">● REC</span>}
         <div className="tools" role="toolbar" aria-label="Drawing tools" data-tour="tools">
-          {TOOLS.map((t) => (
+          {[...TOOLS, ...(is3D(doc) ? [ORBIT] : [])].map((t) => (
             <button key={t.tool} className={`tool-btn ${tool === t.tool ? 'on' : ''}`} title={t.hint} aria-label={t.label} onClick={() => setState({ tool: t.tool })}>{t.icon}</button>
           ))}
         </div>
-        {tool !== 'select' && (
+        {tool !== 'select' && tool !== 'orbit' && (
           <form className="entry" onSubmit={(e) => { e.preventDefault(); submitEntry(); }}>
             <input className="field mono" value={entry} placeholder={ENTRY_HINT[tool][Math.min(draft?.points.length ?? 0, ENTRY_HINT[tool].length - 1)] ?? ''} onChange={(e) => setEntry(e.target.value)} title="Exact entry: type and press Enter" />
           </form>
@@ -741,7 +869,7 @@ export function Viewport() {
       <div className="viewport" ref={wrapRef}>
         <div
           data-tour="canvas"
-          className={`stage ${tool !== 'select' ? 'drawing' : ''}`}
+          className={`stage ${tool === 'orbit' ? 'orbiting' : tool !== 'select' ? 'drawing' : ''}`}
           style={{ width: size.w, height: size.h, background: doc.config.background_color }}
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes(DND_TYPE)) return;
@@ -775,7 +903,7 @@ export function Viewport() {
             onContextMenu={onContext}
             onDoubleClick={() => tool === 'select' && (document.querySelector('.inspector .scroll') as HTMLElement | null)?.focus()}
           >
-            {(drag?.moved || dropPoint || (tool !== 'select' && snap)) && <Grid toPx={toPx} cam={cam} />}
+            {(drag?.moved || dropPoint || (tool !== 'select' && snap)) && !view && <Grid toPx={toPx} cam={cam} />}
             {visible.map((o) => {
               if (selIds.includes(o.id) || o.id !== hover) return null;
               const [x0, y0] = toPx(o.box![0], o.box![3]);
@@ -803,8 +931,9 @@ export function Viewport() {
                   rotation={drag?.id === selInfo.id ? drag.delta.rotate ?? 0 : 0}
                   toPx={toPx}
                   moveOnly={!!selObj && isFollow(selObj)}
+                  turned={!!view}
                   point={selInfo.geom?.kind === 'point'}
-                  onDown={(e, h) => beginDrag(e, selInfo, h)}
+                  onDown={(e, h) => { deeperRef.current = h === 'move' && !selInfo.parts?.length; beginDrag(e, selInfo, h); }}
                 />
               )
             )}
@@ -815,16 +944,17 @@ export function Viewport() {
               const on = selection?.kind === 'object' && selection.terms?.includes(pt.id);
               return <rect key={pt.id} x={x0 - 2} y={y0 - 2} width={x1 - x0 + 4} height={y1 - y0 + 4} className={`term-box ${on ? 'on' : ''}`}><title>Click to select this term (Alt-click to add)</title></rect>;
             })}
-            {partBox && partOwner && (() => {
-              const from = partBox.whole;
+            {([[chosen, selInfo?.box, 'part-box chosen'], [partBox, partOwner, 'part-box']] as const).map(([part, owner, look]) => {
+              if (!part || !owner || view) return null;
+              const from = part.whole;
               const at = (v: number, i: 0 | 1) => {
                 const span = from[i + 2] - from[i];
-                return span > 1e-6 ? partOwner[i] + ((v - from[i]) / span) * (partOwner[i + 2] - partOwner[i]) : (partOwner[i] + partOwner[i + 2]) / 2;
+                return span > 1e-6 ? owner[i] + ((v - from[i]) / span) * (owner[i + 2] - owner[i]) : (owner[i] + owner[i + 2]) / 2;
               };
-              const [x0, y0] = toPx(at(partBox.box[0], 0), at(partBox.box[3], 1));
-              const [x1, y1] = toPx(at(partBox.box[2], 0), at(partBox.box[1], 1));
-              return <rect x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className="part-box" />;
-            })()}
+              const [x0, y0] = toPx(at(part.box[0], 0), at(part.box[3], 1));
+              const [x1, y1] = toPx(at(part.box[2], 0), at(part.box[1], 1));
+              return <rect x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className={look} />;
+            })}
             {handles.map((h) => {
               const [x, y] = toPx(...h.pt);
               if (h.kind === 'bound') {
@@ -842,7 +972,7 @@ export function Viewport() {
               );
             })}
             {drag?.moved && (
-              <text className="coord" x={toPx(...drag.center)[0] + 10} y={toPx(...drag.center)[1] - 10}>
+              <text className="coord" x={toPx(dragBox(drag)[2], 0)[0] + 10} y={toPx(0, dragBox(drag)[3])[1] - 10}>
                 {record ? '● ' : ''}{deltaLabel(drag)}
               </text>
             )}
@@ -851,10 +981,10 @@ export function Viewport() {
               const [x1, y1] = toPx(Math.max(marquee.a[0], marquee.b[0]), Math.min(marquee.a[1], marquee.b[1]));
               return <rect className="canvas-marquee" x={x0} y={y0} width={x1 - x0} height={y1 - y0} />;
             })()}
-            {tool !== 'select' && <DraftPreview tool={tool} pts={draftPts} live={live} toPx={toPx} />}
+            {tool !== 'select' && <DraftPreview tool={tool} pts={stroke ?? draftPts} live={stroke ? undefined : live} toPx={floorPx} />}
             {tool !== 'select' && cursor && (
               <g className={`snap-mark ${cursor.kind}`}>
-                <circle cx={toPx(...cursor.pt)[0]} cy={toPx(...cursor.pt)[1]} r={cursor.obj || cursor.curve || cursor.meet ? 7 : 4} />
+                <circle cx={floorPx(...cursor.pt)[0]} cy={floorPx(...cursor.pt)[1]} r={cursor.obj || cursor.curve || cursor.meet ? 7 : 4} />
               </g>
             )}
             {dropPoint && (
@@ -896,6 +1026,12 @@ function frameOffset(shape: Shape, info: ObjInfo): Pt {
   if (g?.kind === 'line') c = [(g.start[0] + g.end[0]) / 2, (g.start[1] + g.end[1]) / 2];
   else if (g?.kind === 'circle') c = g.center;
   else if (info.box) c = [(info.box[0] + info.box[2]) / 2, (info.box[1] + info.box[3]) / 2];
+  if (shape.kind === 'path') { // (a curve’s box isn’t its points’: where it starts says how far it has moved)
+    const at = info.path?.[0];
+    if (!at) return [0, 0];
+    const by: Pt = [at[0] - shape.vertices[0][0], at[1] - shape.vertices[0][1]];
+    return Math.hypot(...by) < 0.02 ? [0, 0] : by;
+  }
   if (!c || shape.kind === 'line' && g?.kind !== 'line') return [0, 0];
   const s = shapeCenter(shape);
   const off: Pt = [c[0] - s[0], c[1] - s[1]];
@@ -947,7 +1083,7 @@ function CanvasMenu({ x, y, onClose }: { x: number; y: number; onClose: () => vo
   const s = getState();
   const ids = selectedObjectIds();
   const actions = currentActions();
-  const groups = ['Couple', 'Connect', 'Measure', 'Annotate', 'Terms'] as const;
+  const groups = ['Arrange', 'Couple', 'Connect', 'Measure', 'Annotate', 'Camera', 'Terms'] as const;
   const objs = ids.map((id) => s.doc.objects.find((o) => o.id === id)).filter(Boolean) as SceneObject[];
   const coupled = objs.filter(isCoupled).map((o) => o.id);
   const uncoupled = objs.filter((o) => o.link && !isCoupled(o)).map((o) => o.id);
@@ -990,7 +1126,7 @@ function ConstructedBox({ name, box, toPx }: { name: string; box: Box; toPx: (x:
   );
 }
 
-function Handles({ name, box, rotation, toPx, onDown, moveOnly, point }: {
+function Handles({ name, box, rotation, toPx, onDown, moveOnly, point, turned }: {
   name: string;
   box: Box;
   rotation: number;
@@ -998,6 +1134,7 @@ function Handles({ name, box, rotation, toPx, onDown, moveOnly, point }: {
   onDown: (e: React.PointerEvent, h: Handle) => void;
   moveOnly?: boolean;
   point?: boolean;
+  turned?: boolean;
 }) {
   const [x0, y0] = toPx(box[0], box[3]);
   const [x1, y1] = toPx(box[2], box[1]);
@@ -1009,11 +1146,11 @@ function Handles({ name, box, rotation, toPx, onDown, moveOnly, point }: {
     ['nw', L, T, 'nwse-resize'], ['ne', R, T, 'nesw-resize'], ['sw', L, B, 'nesw-resize'], ['se', R, B, 'nwse-resize'],
   ];
   if (!small) pts.push(['n', mx, T, 'ns-resize'], ['s', mx, B, 'ns-resize'], ['w', L, my, 'ew-resize'], ['e', R, my, 'ew-resize']);
-  const showScale = !moveOnly && !point;
+  const showScale = !moveOnly && !point && !turned;
   return (
     <g transform={rotation ? `rotate(${-rotation} ${mx} ${my})` : undefined}>
       <rect x={L} y={T} width={R - L} height={B - T} className="sel-box" onPointerDown={(e) => onDown(e, 'move')} />
-      <text x={L} y={T - 8} className="box-label">{name}{moveOnly ? ' · attached' : ''}</text>
+      <text x={L} y={T - 8} className="box-label">{name}{moveOnly ? ' · attached' : turned ? ' · Shift-drag: up and down' : ''}</text>
       {showScale && (
         <>
           <line x1={mx} y1={T} x2={mx} y2={T - 22} className="rot-stem" />

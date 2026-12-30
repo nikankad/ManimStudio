@@ -394,8 +394,8 @@ def _geometry(mob: Any, oid: str, part_index: dict[str, dict[str, int]]) -> dict
             out["path"] = _sample_path(mob, 64)
         elif isinstance(mob, m.Polygram):
             out["geom"] = {"kind": "polygon", "vertices": [_pt(v) for v in mob.get_vertices()]}
-        elif isinstance(mob, m.ParametricFunction):
-            out["path"] = _sample_path(mob)
+        elif isinstance(mob, m.ParametricFunction) or (type(mob) is m.VMobject and mob.has_points() and not mob.get_fill_opacity()):
+            out["path"] = _sample_path(mob)  # (a curve drawn point by point is picked by its line, not its box)
         if isinstance(mob, m.CoordinateSystem) and hasattr(mob, "c2p"):
             o = mob.c2p(0, 0)
             out["axes"] = {"origin": _pt(o), "ux": _pt(mob.c2p(1, 0) - o), "uy": _pt(mob.c2p(0, 1) - o),
@@ -419,8 +419,51 @@ def _geometry(mob: Any, oid: str, part_index: dict[str, dict[str, int]]) -> dict
     return out
 
 
+def _view(scene: Any) -> dict | None:
+    """How a 3D scene is looked at: its angles (degrees), zoom, and where the x, y and z directions point on screen."""
+    m = manim()
+    cam = scene.camera
+    if not isinstance(cam, m.ThreeDCamera):
+        return None
+    deg = 180 / np.pi
+    cam.reset_rotation_matrix()  # (otherwise the one it last drew with)
+    rot = np.asarray(cam.get_rotation_matrix())
+    zoom = float(cam.get_zoom())
+    return {"phi": round(float(cam.get_phi()) * deg, 3), "theta": round(float(cam.get_theta()) * deg, 3),
+            "gamma": round(float(cam.get_gamma()) * deg, 3), "zoom": round(zoom, 4),
+            "axes": [[round(float(rot[0, i]) * zoom, 5), round(float(rot[1, i]) * zoom, 5)] for i in range(3)],
+            "depth": [round(float(rot[2, i]), 5) for i in range(3)], "focal": round(float(cam.get_focal_distance()), 4)}
+
+
+def _turned(view: dict | None) -> bool:
+    """Whether the scene is seen from anywhere but straight ahead, where a point is drawn at its own x and y."""
+    return bool(view) and any(abs(a - b) > 1e-4 for a, b in zip(sum(view["axes"][:2], []), (1, 0, 0, 1)))
+
+
+def _as_seen(info: dict, mob: Any, cam: Any) -> None:
+    """Put an object's box and outline where a turned 3D camera draws them; its handles need a view from the front."""
+    fc = np.asarray(cam.frame_center)
+
+    def seen(points: Any) -> Any:
+        return np.asarray(cam.project_points(np.array(points, dtype=float))) + fc
+
+    def box(x: Any) -> list[float] | None:
+        pts = [sm.points for sm in x.get_family() if len(sm.points)]
+        if not pts:
+            return None
+        p = seen(np.concatenate(pts))
+        return [float(p[:, 0].min()), float(p[:, 1].min()), float(p[:, 0].max()), float(p[:, 1].max())]
+
+    flat = getattr(cam, "fixed_in_frame_mobjects", ())
+    if not any(x in flat for x in mob.get_family()):  # (a title fixed to the frame isn't turned)
+        info["box"] = box(mob)
+        for k in ("geom", "path", "axes", "parts"):
+            info.pop(k, None)
+
+
 def _object_boxes(scene: Any, part_index: dict[str, dict[str, int]] | None = None) -> list[dict]:
     m = manim()
+    turned = _turned(_view(scene))
     drawn = scene.get_mobject_family_members()  # in drawing order (z_index first, then the order added)
     on_screen = set(id(x) for x in drawn)
     order = {id(x): i for i, x in enumerate(drawn)}
@@ -439,10 +482,19 @@ def _object_boxes(scene: Any, part_index: dict[str, dict[str, int]] | None = Non
         except Exception:
             center = None
         info = {"id": oid, "name": name, "visible": visible, "box": box, "center": center}
+        if not visible and mob.submobjects and all(id(x) in on_screen for x in mob.submobjects):
+            info["shown"] = True  # a group that wasn't added itself: its members are on screen
         # where it is drawn: the later its last drawn part, the more it covers (None: nothing of it on screen)
         layer = max((order[id(x)] for x in mob.get_family() if id(x) in order), default=None)
         info["layer"] = layer
         info.update(_geometry(mob, oid, part_index or {}))
+        if box and abs(float(c[2])) > 1e-6:
+            info["z"] = round(float(c[2]), 4)
+        if turned and box:
+            try:
+                _as_seen(info, mob, scene.camera)
+            except Exception:  # an unusual mobject: its own box will do
+                pass
         out.append(info)
     return out
 
@@ -552,6 +604,9 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
                 "width": float(cam.frame_width),
                 "height": float(cam.frame_height),
             }
+            view = _view(scene)
+            if view:
+                result.camera["view"] = {**view, "turned": _turned(view)}
             if render:
                 try:
                     result.image = _render_png(scene, pw)

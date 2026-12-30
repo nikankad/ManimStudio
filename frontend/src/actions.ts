@@ -3,7 +3,9 @@
 // Every action builds a linked object (see construct.ts) from compatible selected objects, so the
 // result stays attached to its sources while editing, animating and in the exported code.
 
-import { geoType, graphAxes, isCoupled, type GeoType } from './construct';
+import { arrange, combinable, combine, group, ungroup } from './arrange';
+import { closeInOn, frameBase, showEverything } from './camera';
+import { geoType, graphAxes, isCoupled, membersOf, type GeoType } from './construct';
 import { meetPoints, MEETS, STRAIGHT } from './intersect';
 import { coupleTo, createLinked, getState, selectedObjectIds, selectObjects, setState, toast, updateDoc, type LinkedSpec } from './store';
 import { pyString } from './pyparse';
@@ -13,7 +15,7 @@ import type { Link, ObjInfo, Pt, SceneDoc, SceneObject } from './types';
 export interface Action {
   id: string;
   label: string;
-  group: 'Connect' | 'Couple' | 'Annotate' | 'Measure' | 'Terms';
+  group: 'Arrange' | 'Connect' | 'Couple' | 'Annotate' | 'Measure' | 'Camera' | 'Terms';
   hint: string;
   run: () => void;
 }
@@ -96,6 +98,19 @@ export function actionsFor(ids: string[], terms: string[] = []): Action[] {
   const out: Action[] = [];
   const add = (a: Omit<Action, 'id'>) => out.push({ ...a, id: `${a.group}:${a.label}` });
   const all = (t: GeoType) => types.length > 0 && types.every((x) => x === t);
+  const names = objs.map((o) => o.name);
+
+  // (Properties has these in its Arrange section, with the rest of them)
+  if (objs.length > 1) {
+    add({ group: 'Arrange', label: 'Group', hint: `VGroup(${names.join(', ')}): moved, styled and animated as one`, run: () => void group(ids) });
+    add({ group: 'Arrange', label: 'In a row', hint: '.arrange(RIGHT)', run: () => arrange(ids, 'row') });
+    add({ group: 'Arrange', label: 'In a column', hint: '.arrange(DOWN)', run: () => arrange(ids, 'column') });
+    if (objs.every(combinable)) add({ group: 'Arrange', label: 'Combine into one shape', hint: `Union(${names.join(', ')}); Properties has the other ways`, run: () => combine(ids, 'Union') });
+  } else if (objs.length && membersOf(objs[0], doc)) add({ group: 'Arrange', label: 'Ungroup', hint: 'Its members on their own again, where they are', run: () => ungroup(ids[0]) });
+  if (objs.length && !types.includes('param') && frameBase(doc) !== undefined) {
+    add({ group: 'Camera', label: 'Close in on ' + (objs.length > 1 ? 'them' : 'it'), hint: 'The camera’s frame moves to it and fits it: self.camera.frame.animate…', run: () => closeInOn(names) });
+    if (frameBase(doc) === null) add({ group: 'Camera', label: 'Back to everything', hint: 'The camera’s frame goes back to the whole picture', run: showEverything });
+  }
 
   if (objs.length === 1) {
     const [o] = objs;

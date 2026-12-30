@@ -313,8 +313,10 @@ export interface ObjInfo {
   id: string;
   name: string;
   visible: boolean;
-  box: [number, number, number, number] | null; // x0, y0, x1, y1 (scene units, y up)
+  shown?: boolean; // a group that wasn't added itself while all its members are on screen
+  box: [number, number, number, number] | null; // x0, y0, x1, y1 (scene units, y up); as drawn, when a 3D camera is turned
   center: Pt | null;
+  z?: number; // how far towards the viewer its centre is (3D)
   geom?: { kind: 'line'; start: Pt; end: Pt } | { kind: 'point'; center: Pt } | { kind: 'circle'; center: Pt; radius: number } | { kind: 'polygon'; vertices: Pt[] };
   path?: Pt[]; // sampled outline (graphs, circles) for snapping
   axes?: { origin: Pt; ux: Pt; uy: Pt; x_range: [number, number]; y_range: [number, number] };
@@ -340,6 +342,9 @@ export interface Diagnostic {
   kind: 'object' | 'anim';
 }
 
+/** How a 3D scene is looked at: angles in degrees, and where x, y and z point on the screen (scene units). */
+export interface View3D { phi: number; theta: number; gamma: number; zoom: number; axes: [Pt, Pt, Pt]; depth: [number, number, number]; focal: number; turned: boolean }
+
 export interface RunResult {
   duration: number;
   // when each statement runs (measured by manim), and which objects (ids) were on screen just before and after it
@@ -347,7 +352,7 @@ export interface RunResult {
   // when manim runs each animation; curve: its progress over that time; from / to: its object then (measuring run, top-level)
   anims: { id: string; start: number; end: number; curve?: number[]; from?: ObjState; to?: ObjState }[];
   objects: ObjInfo[];
-  camera: { center: [number, number]; width: number; height: number } | null;
+  camera: { center: [number, number]; width: number; height: number; view?: View3D } | null;
   plays: number;
   image: string | null;
   error: RunError | null;
@@ -375,7 +380,7 @@ export type Selection =
   | null;
 
 /** Canvas tool. */
-export type Tool = 'select' | 'point' | 'line' | 'arrow' | 'circle' | 'rect' | 'polygon';
+export type Tool = 'select' | 'point' | 'line' | 'arrow' | 'circle' | 'rect' | 'polygon' | 'curve' | 'orbit';
 
 /** How something is drawn at the start (mathengine/parts.py look_of); null: its shapes differ. Colours: hex, or several for a gradient. */
 export type Drawn = Partial<Record<string, string | string[] | number | null>>;

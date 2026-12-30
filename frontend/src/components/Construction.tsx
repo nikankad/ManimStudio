@@ -5,7 +5,7 @@ import { actionsFor, couplings, type Action } from '../actions';
 import { api } from '../api';
 import { dependentsOf, describeLink, placeholders, EXPR_FIELDS, EXPR_LABELS, FOLLOW_KINDS, geoType, isFollow, linkState, literal, SOURCE_FIELDS, STANDALONE_KINDS } from '../construct';
 import { countMeets } from '../intersect';
-import { fmtPt, freeShape, writeShape, type Shape } from '../geometry';
+import { fmtPt, freeShape, isClosed, writeShape, type Shape } from '../geometry';
 import {
   addStep, animateParam, docLayout, coupleObjects, createParam, detachObjects, getState, params, recheckLatex, selectClips, selectObjects, setLink, setParamValue, setState,
   timecode, toast, uncoupleObjects, updateDoc, useStore,
@@ -15,7 +15,7 @@ import { compounds, loopsAround, loopVar } from '../timeline';
 import type { Link, Pt, SceneDoc, SceneObject } from '../types';
 import { Field, ScrubNumber } from './ParamField';
 
-const GROUP_ORDER = ['Couple', 'Connect', 'Measure', 'Annotate', 'Terms'] as const;
+const GROUP_ORDER = ['Couple', 'Connect', 'Measure', 'Annotate', 'Camera', 'Terms'] as const;
 
 /** Problems the backend found with this object or clip (missing sources, cycles, conflicts…). */
 export function Diagnostics({ id }: { id: string }) {
@@ -63,7 +63,7 @@ export function LatexNotice() {
 export function ActionsSection({ ids, terms }: { ids: string[]; terms?: string[] }) {
   useStore((s) => s.doc);
   useStore((s) => s.frame);
-  const actions = actionsFor(ids, terms);
+  const actions = actionsFor(ids, terms).filter((a) => a.group !== 'Arrange'); // (that has its own section)
   if (!actions.length) return null;
   return (
     <section>
@@ -490,6 +490,7 @@ export function GeometrySection({ obj }: { obj: SceneObject }) {
           </div>
         </>
       )}
+      {shape.kind === 'path' && <PathFields shape={shape} write={write} pt={pt} />}
       {shape.kind === 'polygon' && (
         <>
           {shape.vertices.map((v, i) => pt(`Vertex ${i + 1}`, v, (p) => write({ ...shape, vertices: shape.vertices.map((x, k) => (k === i ? p : x)) }, `v${i}`), `v${i}`))}
@@ -502,8 +503,38 @@ export function GeometrySection({ obj }: { obj: SceneObject }) {
           </div>
         </>
       )}
-      <p className="muted small">Drag the round handles on the canvas, or type exact values here. Python: <code>{shape.kind === 'line' ? `start=${fmtPt(shape.start)}` : shape.kind === 'polygon' ? 'Polygon(*vertices)' : shape.kind === 'circle' ? `radius=${Math.round(shape.r * 1000) / 1000}` : 'width/height'}</code></p>
+      <p className="muted small">Drag the round handles on the canvas, or type exact values here. Python: <code>{shape.kind === 'line' ? `start=${fmtPt(shape.start)}` : shape.kind === 'polygon' ? 'Polygon(*vertices)' : shape.kind === 'path' ? `.${shape.smooth ? 'set_points_smoothly' : 'set_points_as_corners'}([…])` : shape.kind === 'circle' ? `radius=${Math.round(shape.r * 1000) / 1000}` : 'width/height'}</code></p>
     </section>
+  );
+}
+
+/** A drawn curve: rounded or straight, open or closed, and its points. */
+function PathFields({ shape, write, pt }: { shape: Shape & { kind: 'path' }; write: (s: Shape, key: string) => void; pt: (label: string, p: Pt, set: (p: Pt) => void, key: string) => React.ReactNode }) {
+  const [all, setAll] = useState(false);
+  const closed = isClosed(shape.vertices);
+  const own = closed ? shape.vertices.slice(0, -1) : shape.vertices;
+  const save = (vs: Pt[], key: string, close = closed) => write({ ...shape, vertices: close ? [...vs, vs[0]] : vs }, key);
+  const shown = all || own.length <= 8 ? own : own.slice(0, 4);
+  return (
+    <>
+      <div className="fx-row"><span>Line</span>
+        <div className="seg">
+          <button className={shape.smooth ? 'on' : ''} onClick={() => write({ ...shape, smooth: true }, 'smooth')}>Smooth</button>
+          <button className={shape.smooth ? '' : 'on'} onClick={() => write({ ...shape, smooth: false }, 'smooth')}>Straight</button>
+        </div>
+      </div>
+      <label className="check"><input type="checkbox" checked={closed} disabled={own.length < 3} onChange={(e) => save(own, 'closed', e.target.checked)} /> Closed</label>
+      {shown.map((v, i) => pt(`Point ${i + 1}`, v, (p) => save(own.map((x, k) => (k === i ? p : x)), `v${i}`), `v${i}`))}
+      {shown.length < own.length && <button className="ghost small" onClick={() => setAll(true)}>▸ all {own.length} points</button>}
+      <div className="row">
+        <button className="ghost small" onClick={() => {
+          const [a, b] = own.slice(-2);
+          save([...own, [b[0] + (b[0] - a[0]) / 2, b[1] + (b[1] - a[1]) / 2]], 'add');
+        }}>+ point</button>
+        <button className="ghost small" title="A point in the middle of every stretch, to bend it more" onClick={() => save(own.flatMap((p, i) => (i + 1 < own.length ? [p, [(p[0] + own[i + 1][0]) / 2, (p[1] + own[i + 1][1]) / 2] as Pt] : [p])), 'split')}>More points</button>
+        <button className="ghost small" disabled={own.length <= 2} onClick={() => save(own.slice(0, -1), 'rm', closed && own.length > 3)}>− point</button>
+      </div>
+    </>
   );
 }
 

@@ -12,7 +12,7 @@ Reading the numbers: a statement kept as a code step still runs exactly as writt
 | Imported | 6 of 6 |
 | construct() statements on the timeline (not code steps) | **100%** (87 of 87) |
 | Scenes with no code steps at all | 100% (6 of 6) |
-| Animations whose target is one of the scene's objects (keyframe rows) | 52% (23 of 44) |
+| Animations whose target is one of the scene's objects (keyframe rows) | 55% (24 of 44) |
 | Regenerated code: same length and plays as the original under manim | 100% (6 of 6; 0 failed to run) |
 | Regenerated code: same frame at the end of every play and wait, pixel for pixel | 100% (6 of 6; 6 of these scenes show something) |
 | Editor preview: same length as manim | 100% (6 of 6) |
@@ -26,7 +26,7 @@ Reading the numbers: a statement kept as a code step still runs exactly as writt
 | Imported | 2 of 2 |
 | construct() statements on the timeline (not code steps) | **100%** (150 of 150) |
 | Scenes with no code steps at all | 100% (2 of 2) |
-| Animations whose target is one of the scene's objects (keyframe rows) | 74% (53 of 72) |
+| Animations whose target is one of the scene's objects (keyframe rows) | 85% (61 of 72) |
 | Regenerated code: same length and plays as the original under manim | 100% (2 of 2; 0 failed to run) |
 | Regenerated code: same frame at the end of every play and wait, pixel for pixel | 100% (2 of 2; 2 of these scenes show something) |
 | Editor preview: same length as manim | 100% (2 of 2) |
@@ -52,18 +52,18 @@ Files with several scenes (lesson_two_scenes.py) open one scene per project; the
 
 | Channel | Keyframes | Value set directly in Effect Controls |
 |---|---|---|
-| position | 60 | 38% (23) |
-| scale | 10 | 100% (10) |
+| position | 60 | 35% (21) |
+| scale | 9 | 100% (9) |
 | rotation | 13 | 100% (13) |
 | opacity | 1 | 100% (1) |
-| color | 7 | 86% (6) |
+| color | 6 | 83% (5) |
 | stroke | 0 | – (0) |
 | value | 13 | 62% (8) |
 
 Every keyframe can be edited in Effect Controls; the others are edited by their method's arguments, as code (relative ones can also be pinned to a point), because:
 
+- 11× The value is an expression (…)
 - 10× .next_to(…) places it relative to something else
-- 9× The value is an expression (…)
 - 6× .to_edge(…) places it relative to something else
 - 6× .align_to(…) places it relative to something else
 - 4× .to_corner(…) places it relative to something else
@@ -73,7 +73,7 @@ Every keyframe can be edited in Effect Controls; the others are edited by their 
 
 ## Timeline steps (all imported scenes)
 
-357× add, 317× play, 214× assign, 177× apply, 128× wait, 49× block, 45× end, 28× call, 21× code, 2× remove
+357× add, 317× play, 208× assign, 170× apply, 128× wait, 49× block, 45× end, 28× call, 21× code, 2× remove
 
 ## What the importer keeps as code
 
@@ -474,11 +474,11 @@ None.
 | manim_directive__MyScene.py | MyScene | 0/1 | 0/0 | yes | yes |
 | rate_functions__RateFuncExample.py | RateFuncExample | 16/16 | 0/0 | yes | yes |
 | rate_functions__RateFunctions1Example.py | RateFunctions1Example | 12/12 | 3/6 | yes | yes |
-| odd_plus_odd.py | OddPlusOdd | 78/78 | 28/40 | yes | yes |
-| odd_times_odd.py | OddTimesOdd | 72/72 | 25/32 | yes | yes |
+| odd_plus_odd.py | OddPlusOdd | 78/78 | 34/40 | yes | yes |
+| odd_times_odd.py | OddTimesOdd | 72/72 | 27/32 | yes | yes |
 | bubble_sort.py | BubbleSort | 25/25 | 2/9 | yes | yes |
 | custom_mobject.py | GaugeScene | 14/14 | 4/6 | yes | yes |
-| helpers_and_state.py | Walkthrough | 14/14 | 3/6 | yes | yes |
+| helpers_and_state.py | Walkthrough | 14/14 | 4/6 | yes | yes |
 | lesson_two_scenes.py | Intro | 12/12 | 2/8 | yes | yes |
 | lesson_two_scenes.py | Outro | 7/7 | 3/4 | yes | yes |
 | transitions.py | Morphs | 15/15 | 9/11 | yes | yes |

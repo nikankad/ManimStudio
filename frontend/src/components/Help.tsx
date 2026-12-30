@@ -33,7 +33,7 @@ export const TOUR: TourStep[] = [
   {
     target: '[data-tour="tools"]',
     title: 'Drawing tools',
-    body: <>Draw points, segments, arrows, circles, rectangles and polygons (keys <kbd>1</kbd>–<kbd>7</kbd>). The pointer snaps to existing geometry; a segment drawn between two points stays connected to them. Type exact values in the box that appears next to the tools.</>,
+    body: <>Draw points, segments, arrows, circles, rectangles, polygons and curves (keys <kbd>1</kbd>–<kbd>8</kbd>). The pointer snaps to existing geometry; a segment drawn between two points stays connected to them. Type exact values in the box that appears next to the tools.</>,
   },
   {
     target: '[data-tour="canvas"]',
@@ -195,9 +195,10 @@ const TOPICS: Topic[] = [
     keywords: 'tools point segment line arrow circle rectangle polygon snap exact entry handles vertex radius',
     body: (
       <>
-        <p>Pick a tool above the canvas or press its key: <kbd>1</kbd> select, <kbd>2</kbd> point, <kbd>3</kbd> segment, <kbd>4</kbd> arrow, <kbd>5</kbd> circle, <kbd>6</kbd> rectangle, <kbd>7</kbd> polygon.</p>
+        <p>Pick a tool above the canvas or press its key: <kbd>1</kbd> select, <kbd>2</kbd> point, <kbd>3</kbd> segment, <kbd>4</kbd> arrow, <kbd>5</kbd> circle, <kbd>6</kbd> rectangle, <kbd>7</kbd> polygon, <kbd>8</kbd> curve (and <kbd>9</kbd> turns the view of a 3D scene).</p>
         <ul>
           <li><b>Segment / arrow</b>: click the two endpoints. <b>Circle</b>: click the center, then a point on it. <b>Rectangle</b>: two opposite corners. <b>Polygon</b>: click the vertices, then click the first one again, double-click or press <kbd>Enter</kbd>.</li>
+          <li><b>Curve</b>: click the points it goes through and finish like a polygon, or hold the button down and draw it by hand. <b>Geometry</b> then has Smooth or Straight, Closed, and every point.</li>
           <li>The pointer <b>snaps</b> to points, crossings, endpoints, vertices, centers, midpoints, curves and the grid (toggle the grid with <b>Snap</b> in the toolbar). With the point tool, clicking where two lines, circles, graphs or axes cross places their <b>intersection</b>, which stays on the crossing.</li>
           <li>For <b>exact values</b>, type into the box next to the tools (<code>x, y</code>, a radius, or <code>width, height</code>) and press <kbd>Enter</kbd>.</li>
           <li>After drawing, the round handles edit endpoints, vertices, the radius and corners, and <b>Geometry</b> in the inspector takes exact numbers. <kbd>Alt</kbd>-click a vertex to remove it.</li>
@@ -217,7 +218,7 @@ const TOPICS: Topic[] = [
         <ul>
           <li><b>Find a setting</b> at the top searches its style, arguments and methods: try <i>thickness</i>, <i>gradient</i> or <i>tip</i>.</li>
           <li><b>Style</b> shows how it is drawn now; type or drag to change it. <b>+</b> next to a colour blends in another (a gradient). The outline behind it, gloss, its layer and its line ends are one click further.</li>
-          <li><b>Parts</b> lists what it is made of: an axis, an arrow’s tip, a word, a table’s row. Point at one to see it on the canvas, click it to change just that part or animate it. It is written as <code>axes.x_axis.set_color(RED)</code>, right after the object is made.</li>
+          <li><b>Parts</b> lists what it is made of: an axis, an arrow’s tip, a word, a table’s row. Point at one to see it on the canvas, click it (or click it on the canvas, once its object is selected) to change just that part or animate it. It is written as <code>axes.x_axis.set_color(RED)</code>, right after the object is made.</li>
           <li>A shape <b>made inside another</b>, as in <code>VGroup(Square(), Circle())</code>, opens with a click and has the same settings. <b>+ shape</b> adds one; <b>Make it its own object</b> gives it a name, so it can be animated by itself.</li>
           <li><b>Several objects</b>: <kbd>Shift</kbd>-click them, and what they share is set for all of them at once.</li>
           <li>In a <b>3D scene</b>, Position has a third number (towards the viewer) and <b>Tilt</b> turns the object about the x and y axes.</li>
@@ -226,6 +227,42 @@ const TOPICS: Topic[] = [
       </>
     ),
     actions: [{ label: 'Show me the inspector', run: tourTo('inspector') }],
+  },
+  {
+    id: 'arrange',
+    title: 'Arranging, grouping and combining',
+    keywords: 'align line up distribute spread row column grid next_to beside arrange group ungroup vgroup combine union difference subtract intersection exclusion boolean repeat copies loop several many',
+    body: (
+      <>
+        <p>Select objects (<kbd>Shift</kbd>-click): <b>Arrange</b> in Properties puts them in order.</p>
+        <ul>
+          <li><b>Line up</b> goes by the first one you selected, and <b>Spread</b> makes equal gaps. One object alone lines up with the frame. With <b>Record</b> on they glide there instead.</li>
+          <li><b>In a</b> row, column or grid groups them as manim does: <code>VGroup(a, b).arrange(RIGHT, buff=0.5)</code>. The group’s <b>Methods</b> have the gap and the rest.</li>
+          <li><b>Next to</b> writes <code>b.next_to(a, RIGHT)</code>: where it goes depends on the first one, however you change that.</li>
+          <li><b>Group</b> (<kbd>{keys('⌘G')}</kbd>) makes one object of them to move, style and animate; click a member on the canvas to change just that one. <b>Ungroup</b> (<kbd>{keys('⇧⌘G')}</kbd>) leaves them where they are.</li>
+          <li><b>Combine</b> makes one shape: Union, Subtract, Intersect or Exclude. It is made from how they are at the playhead, and they fade out as it comes.</li>
+          <li><b>Many of a kind</b>: in a group’s arguments, <b>+ shape › Several, in a loop…</b> writes <code>*[Dot().shift(i * RIGHT) for i in range(5)]</code>. Set how many, and use the counter in any setting.</li>
+        </ul>
+      </>
+    ),
+    actions: [{ label: 'Show me the inspector', run: tourTo('inspector') }],
+  },
+  {
+    id: 'motion',
+    title: 'Motion that keeps going, the camera and 3D',
+    keywords: 'updater add_updater spin rotate orbit drift follow stay beside trail traced path tracedpath camera zoom close in frame moving 3d threed orientation phi theta orbit turn view ambient rotation depth',
+    body: (
+      <>
+        <ul>
+          <li><b>Motion › + keeps moving</b>: spin, orbit, drift, grow, stay beside or on another object, or take a place, width or opacity from a parameter. It starts at the playhead, shows as a ⟳ bar, and <b>Stop here</b> ends it. In the code it is an updater: <code>a.add_updater(lambda m, dt: m.rotate(45 * DEGREES * dt))</code>.</li>
+          <li><b>Leave a trail</b> draws a line behind an object as it moves (<code>TracedPath</code>).</li>
+          <li><b>Camera › Close in on it</b> moves and zooms the picture onto what is selected; <b>Back to everything</b> undoes that. The scene becomes a <code>MovingCameraScene</code>.</li>
+          <li><b>3D</b>: with nothing selected, Properties has <b>Make this a 3D scene</b>, and then the view’s tilt, turn, roll and zoom. Turn it on the canvas with <kbd>9</kbd>. <b>Move camera here</b> adds a camera move at the playhead: set where it goes after, by numbers or by hand.</li>
+          <li>In a turned view, drag objects along the floor, or up and down with <kbd>Shift</kbd>; what you draw lies on the floor.</li>
+        </ul>
+      </>
+    ),
+    actions: [{ label: 'Show me the canvas', run: tourTo('canvas') }],
   },
   {
     id: 'connect',
@@ -408,7 +445,8 @@ const TOPICS: Topic[] = [
             ['Home / End', 'Start / end of the sequence'],
             [keys('Del, ⇧Del'), 'Delete, ripple delete'],
             [keys('⌘D'), 'Duplicate selected objects'],
-            [keys('⌘X / ⌘C / ⌘V'), 'Cut / copy / paste clips'],
+            [`${keys('⌘G')} / ${keys('⇧⌘G')}`, 'Group the selected objects / ungroup'],
+            [keys('⌘X / ⌘C / ⌘V'), 'Cut / copy / paste clips; copy and paste objects, also into another scene'],
             [keys('⌘Z / ⇧⌘Z'), 'Undo / redo'],
             [keys('⌘S / ⌘N'), 'Save / new project'],
             ['I / O', 'Set In / Out at the playhead (Shift: go to it)'],

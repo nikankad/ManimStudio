@@ -20,6 +20,7 @@ import { PartInspector, PartsSection } from './Parts';
 import { ColorField, Field, ParamField, ScrubNumber, quote, unquote } from './ParamField';
 import { Tip, type TipContent } from './Tip';
 import { versionLabel } from './Updates';
+import { ArrangeSection, MotionSection, View3DSection } from './Arrange';
 import { ActionsSection, CoupleSection, Diagnostics, GeometrySection, InstanceSection, LatexNotice, ParametersPanel, ParamSection, RelationshipSection } from './Construction';
 import { DefinitionsPanel } from './Definitions';
 import { RepeatFields } from './Repeat';
@@ -160,11 +161,12 @@ function SceneInfo() {
         <button onClick={() => setState({ panel: 'settings' })}>Scene settings…</button>
         <button onClick={() => setState({ panel: 'help', panelData: null })}>Guide &amp; tour</button>
       </div>
+      <View3DSection />
       <ParametersPanel />
       <DefinitionsPanel />
       <h4>How it works</h4>
       <ul className="tips">
-        <li><b>Draw</b> with the tools above the canvas (keys 1–7): points, segments, arrows, circles, rectangles, polygons. Drawing between existing points connects to them.</li>
+        <li><b>Draw</b> with the tools above the canvas (keys 1–8): points, segments, arrows, circles, rectangles, polygons, curves. Drawing between existing points connects to them.</li>
         <li>Select objects (Shift-click for several) to <b>connect</b> them: segments, midpoints, angle marks, labels, points on graphs… They stay attached while you edit and animate.</li>
         <li><b>ƒ Graph</b> builds axes and a graph from an expression like <code>y = a*x^2 + b</code>, with parameter sliders you can animate.</li>
         <li>The <b>Constructions</b> tab holds reusable pieces: a labeled triangle, the unit circle, a number line, secant-to-tangent, and your own.</li>
@@ -300,6 +302,10 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
       )}
 
       <KeyframeChannels obj={obj} />
+
+      {drawable && !isRedraw(obj) && <MotionSection obj={obj} />}
+
+      {drawable && <ArrangeSection ids={[obj.id]} />}
 
       <ActionsSection ids={[obj.id]} terms={terms} />
 
@@ -455,6 +461,7 @@ function MultiObjectInspector({ ids }: { ids: string[] }) {
     <div className="pad">
       <h3>{objs.length} objects</h3>
       <p className="muted small mono">{objs.map((o) => o.name).join(', ')}</p>
+      <ArrangeSection ids={ids} />
       <ActionsSection ids={ids} />
       <SharedSettings objs={objs} />
       <div className="row actions">
@@ -491,7 +498,7 @@ async function createFrom(owner: string, cls: string, method: string) {
     if (p.kind === 'function' && p.template) initial[p.name] = p.template;
     else if (p.kind === 'mobject') initial[p.name] = (await matchingObject(doc, owner, p.accepts)) ?? '';
     else if (p.kind === 'number') initial[p.name] = '1';
-    else if (p.kind === 'range') initial[p.name] = '[0, 1]';
+    else if (p.kind === 'range') initial[p.name] = p.template ?? '[0, 1]';
   }
   addObject(`${owner}.${method}`, null, undefined, undefined, initial);
 }

@@ -652,6 +652,32 @@ def accessibility(b):
         pg.get_by_role("button", name="</> Code").click()
         pg.wait_for_timeout(1500)
         found["Code tab"] = violations(pg)
+
+    # what Properties has for shapes in a loop, functions, several objects, motion and a 3D view
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "panels.py")
+    open(path, "w").write("""from manim import *
+
+
+class Panels(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=60 * DEGREES, theta=-45 * DEGREES)
+        dots = VGroup(*[Dot().shift(i * RIGHT) for i in range(5)])
+        curve = ParametricFunction(lambda t: np.array([np.cos(t), np.sin(t), 0]), t_range=[0, 3])
+        a = Square()
+        a.add_updater(lambda m, dt: m.rotate(30 * DEGREES * dt))
+        self.play(Create(dots), Create(curve), Create(a))
+""")
+    with editor(path) as (url, home):
+        ctx, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        saved()
+        found["3D view"] = violations(pg)
+        for names, shows in ((("dots",), ".each-card"), (("curve",), ".fn-field"), (("a",), ".motion"), (("a", "curve"), ".arrange")):
+            pick(*names)
+            pg.wait_for_timeout(300)
+            assert pg.locator(shows).count(), (names, shows)
+            found[" + ".join(names)] = violations(pg)
         bad = {k: v for k, v in found.items() if v}
         assert not bad, bad
 
@@ -2226,7 +2252,339 @@ class Shapes(ThreeDScene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def canvas_tools(pg):
+    """What the scenarios about the canvas share: properties, pick an object, the code, a point of the scene…"""
+    insp = pg.locator(".inspector")
+
+    def pick(name, *more):
+        library = pg.locator(".library")
+        library.get_by_role("button", name="Scene", exact=True).or_(library.get_by_role("tab", name="Scene", exact=True)).first.click()
+        library.get_by_text(name, exact=True).first.click()
+        for n in more:
+            library.get_by_text(n, exact=True).first.click(modifiers=["Shift"])
+        pg.wait_for_timeout(400)
+
+    def saved():
+        pg.wait_for_timeout(250)
+        pg.locator(".monitor-title .tab-btn", has_text="Code").first.click()
+        pg.wait_for_timeout(500)
+        text = pg.locator(".code-monitor textarea").first.input_value()
+        pg.get_by_role("button", name="Program").click()
+        pg.wait_for_timeout(200)
+        return text
+
+    def settled():
+        pg.wait_for_timeout(300)
+        pg.wait_for_function("!document.querySelector('.frame-status.updating')", timeout=30000)
+        pg.wait_for_timeout(200)
+
+    def at(x, y):
+        box = pg.locator("svg.overlay").bounding_box()
+        return box["x"] + (x / (128 / 9) + 0.5) * box["width"], box["y"] + (0.5 - y / 8) * box["height"]
+
+    def undo():
+        pg.keyboard.press("Control+z")
+        settled()
+
+    def seek_end():
+        pg.keyboard.press("End")
+        settled()
+
+    return insp, pick, saved, settled, at, undo, seek_end
+
+
+def arranging(b):
+    """Putting things in order and in motion: group, row, line up, spread, next to, combine, curves, motion, the camera"""
+    folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
+    path = os.path.join(folder, "order.py")
+    open(path, "w").write("""from manim import *
+
+
+class Order(Scene):
+    def construct(self):
+        a = Square(side_length=1, color=BLUE)
+        a.move_to(np.array([-4, 1, 0]))
+        b = Circle(radius=0.5, color=RED)
+        b.move_to(np.array([-1, -1, 0]))
+        c = Triangle(color=GREEN)
+        c.move_to(np.array([4, 2, 0]))
+        self.play(Create(a), Create(b), Create(c))
+        self.wait()
+""")
+
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        button = lambda name: insp.locator(".arrange").get_by_role("button", name=name, exact=True)
+        seek_end()
+        start = saved()
+
+        # lined up with the first selected; spread out
+        pick("a", "b", "c")
+        button("Line up: Top edges").click()
+        src = saved()
+        assert "a.move_to(np.array([-4, 1, 0]))" in src and "b.move_to(np.array([-1, 1, 0]))" in src, src
+        undo()
+        assert saved() == start
+        button("Across").click()
+        assert saved() != start
+        undo()
+
+        # a group, arranged, that stays about where its members were
+        button("Row").click()
+        src = saved()
+        assert "group = VGroup(a, b, c).arrange(RIGHT, buff=0.5)" in src and src.index("group = ") < src.index("self.play("), src
+        settled()
+        button("Column").click()
+        src = saved()
+        assert "VGroup(a, b, c).arrange(DOWN, buff=0.5)" in src and "RIGHT" not in src, src
+        # what a group arranges isn't moved by itself
+        settled()
+        pick("b")
+        assert "arranges it" in insp.locator(".arrange").inner_text()
+        # a copy of a group has members of its own
+        pick("group")
+        insp.get_by_role("button", name="Duplicate", exact=True).click()
+        src = saved()
+        assert src.count("VGroup(") == 2 and src.count("Square(") == 2 and src.count("Triangle(") == 2, src
+        undo()
+        # one member deleted: the others are still a group
+        pick("c")
+        insp.locator(".row.actions").get_by_role("button", name="Delete").click()
+        src = saved()
+        assert "VGroup(a, b).arrange(DOWN, buff=0.5)" in src and "Triangle" not in src, src
+        undo()
+        settled()
+        pick("group")
+        button("Ungroup").click()
+        src = saved()
+        assert "VGroup" not in src and src.count(".move_to(") == 3, src
+        for _ in range(3):
+            undo()
+        assert saved() == start, saved()
+
+        # next to: written as code, and the first is made before the second
+        pick("c", "a")
+        button("Next to, down").click()
+        src = saved()
+        assert ".next_to(c, DOWN)" in src and src.index("c = Triangle") < src.index("a = Square"), src
+        # deleting what it is placed by, but keeping it: it stays there
+        settled()
+        pick("c")
+        insp.locator(".row.actions").get_by_role("button", name="Delete").click()
+        pg.get_by_role("dialog").get_by_role("button", name="Keep them").click()
+        src = saved()
+        assert "Triangle" not in src and "next_to" not in src and re.search(r"a\.move_to\(np\.array\(\[4, ", src), src
+        for _ in range(2):
+            undo()
+        assert saved() == start, saved()
+
+        # copied into another scene, with what it is made of
+        pick("a", "b")
+        button("Group").click()
+        pick("group")
+        pg.keyboard.press("Control+c")
+        pg.get_by_role("button", name="Add scene").click()
+        pg.wait_for_timeout(600)
+        pg.keyboard.press("Control+v")
+        src = saved()
+        assert src.count("VGroup(a, b)") == 2 and src.count("Square(side_length=1, color=BLUE)") == 2, src
+        for _ in range(3):
+            undo()
+        assert saved() == start, saved()
+
+        # one shape from two, where the playhead is
+        pick("a", "b")
+        button("Union").click()
+        src = saved()
+        assert "union = Union(a, b, color=BLUE, fill_opacity=0.5)" in src and "self.play(FadeIn(union), FadeOut(a), FadeOut(b))" in src, src
+        assert src.index("union = ") > src.index("self.wait()"), src
+        undo()
+
+        # a curve by its points, then its handles and settings
+        pg.keyboard.press("8")
+        for x, y in ((-3, -3), (-1, -2), (1, -3)):
+            pg.mouse.click(*at(x, y))
+            pg.wait_for_timeout(150)
+        pg.keyboard.press("Enter")
+        src = saved()
+        assert "curve = VMobject(color=YELLOW).set_points_smoothly([np.array([-3, -3, 0]), np.array([-1, -2, 0]), np.array([1, -3, 0])])" in src, src
+        insp.get_by_role("button", name="Straight").click()
+        insp.get_by_label("Closed").check()
+        src = saved()
+        assert "set_points_as_corners([" in src and src.count("np.array([-3, -3, 0])") == 2, src
+        pg.keyboard.press("1")
+        settled()
+        pg.mouse.move(*at(-1, -2))
+        pg.mouse.down()
+        pg.mouse.move(*at(-1, -1), steps=5)
+        pg.mouse.up()
+        assert "np.array([-1, -1, 0])" in saved(), saved()
+        # and by hand
+        pg.keyboard.press("8")
+        pg.mouse.move(*at(0, 0))
+        pg.mouse.down()
+        for i in range(1, 30):
+            pg.mouse.move(*at(i / 8, (i % 10) / 8))
+        pg.mouse.up()
+        src = saved()
+        assert "curve2 = VMobject(color=YELLOW).set_points_smoothly([" in src, src
+        pg.keyboard.press("1")
+
+        # motion that keeps going, its speed, and where it stops
+        pick("a")
+        insp.get_by_label("Start a motion").select_option("spin")
+        src = saved()
+        assert "a.add_updater(lambda m, dt: m.rotate(45 * DEGREES * dt))" in src, src
+        pick("a")
+        speed = insp.locator('.motion-card[data-motion="spin"] .scrub')
+        speed.click()
+        insp.locator(".scrub-edit").fill("90")
+        insp.locator(".scrub-edit").press("Enter")
+        assert "m.rotate(90 * DEGREES * dt)" in saved()
+        pick("a")
+        insp.get_by_role("button", name="Leave a trail").click()
+        assert "a_trail = TracedPath(a.get_center, stroke_color=YELLOW, stroke_width=4)" in saved(), saved()
+        pick("a")
+        insp.get_by_role("button", name="Remove Spin").click()
+        assert "add_updater" not in saved()
+
+        # the camera closes in
+        pick("b")
+        insp.get_by_role("button", name="Close in on it").click()
+        src = saved()
+        assert "class Order(MovingCameraScene)" in src and "self.camera.frame.animate.set(width=max(b.width, b.height * config.aspect_ratio) * 1.6).move_to(b)" in src, src
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert not pg.errors, pg.errors
+
+
+def deep_space(b):
+    """A 3D scene: a part picked on the canvas, the view turned with the mouse, dragging along the floor and up, the camera moving on"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "deep.py")
+    open(path, "w").write("""from manim import *
+
+
+class Deep(ThreeDScene):
+    def construct(self):
+        cube = Cube(side_length=1)
+        axes = Axes(x_range=[-3, 3], y_range=[-2, 2])
+        self.play(Create(axes), Create(cube))
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        seek_end()
+
+        # a second click on an object: the part of it under the pointer
+        saved()
+        pick("axes")
+        pg.wait_for_timeout(1500)
+        pg.mouse.click(*at(5, 0))
+        insp.locator(".part-trail").wait_for()
+        assert "x_axis" in insp.locator(".part-trail").inner_text(), insp.locator(".part-trail").inner_text()
+
+        # turned with the mouse: how the scene starts
+        pg.mouse.click(*at(6.5, 3.5))
+        pg.keyboard.press("9")
+        pg.mouse.move(*at(0, 0))
+        pg.mouse.down()
+        x, y = at(0, 0)
+        pg.mouse.move(x - 100, y - 150, steps=6)
+        pg.mouse.up()
+        src = saved()
+        assert "self.set_camera_orientation(phi=60 * DEGREES, theta=-50 * DEGREES)" in src and src.index("set_camera") < src.index("self.play("), src
+        pg.keyboard.press("1")
+        settled()
+        # dragged along the floor, and with Shift upwards
+        pg.keyboard.press("Escape")
+        pick("cube")
+        pg.mouse.move(*at(0, 0))
+        pg.mouse.down()
+        pg.keyboard.down("Shift")
+        pg.mouse.move(*at(0, 1), steps=6)
+        pg.mouse.up()
+        pg.keyboard.up("Shift")
+        src = saved()
+        assert re.search(r"cube\.move_to\(np\.array\(\[0, 0, 1(\.\d+)?\]\)\)", src), src
+        # the camera moves on
+        pg.mouse.click(*at(6.8, 3.8))
+        pg.keyboard.press("Escape")
+        insp.locator(".view3d").get_by_role("button", name="Move camera here").click()
+        pg.wait_for_timeout(600)
+        pg.mouse.click(*at(6.8, 3.8))
+        insp.locator(".view3d").get_by_role("button", name="Side", exact=True).click()
+        src = saved()
+        assert "self.move_camera(phi=90 * DEGREES, theta=-90 * DEGREES, run_time=2)" in src, src
+        insp.locator(".view3d").get_by_role("button", name="Keep turning").click()
+        assert "self.begin_ambient_camera_rotation(rate=0.2)" in saved()
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert not pg.errors, pg.errors
+
+
+def repeated_shapes(b):
+    """Shapes made in a loop and functions, set in Properties: how many, the shape and its counter, each coordinate of a curve"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "many.py")
+    open(path, "w").write("""from manim import *
+
+
+class Many(Scene):
+    def construct(self):
+        dots = VGroup(*[Dot(color=RED).shift(i * RIGHT) for i in range(5)])
+        curve = ParametricFunction(lambda t: np.array([np.cos(t), np.sin(t), 0]), t_range=[0, 3])
+        self.play(Create(dots), Create(curve))
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        start = saved()
+        seek_end()
+
+        pick("dots")
+        card = insp.locator(".each-card")
+        card.locator(".call-head .scrub").click()
+        insp.locator(".scrub-edit").fill("8")
+        insp.locator(".scrub-edit").press("Enter")
+        assert "for i in range(8)])" in saved()
+        card.locator(".made-open").first.click()
+        card.locator('.look[data-look="color"] input.field').first.fill("BLUE")
+        src = saved()
+        assert "VGroup(*[Dot(color=BLUE).shift(i * RIGHT) for i in range(8)])" in src, src
+        assert not insp.get_by_role("button", name="Make it its own object").count()
+        card.get_by_role("button", name="Loop over something else").click()
+        card.get_by_label("What it goes over").fill("[1, 2, 4]")
+        src = saved()
+        assert "for i in [1, 2, 4]])" in src, src
+        # beside it, more of another kind
+        insp.locator(".shape-list > .row select").first.select_option("*")
+        assert saved().count(" for i in ") == 2
+        for _ in range(12):
+            if saved() == start:
+                break
+            undo()
+        assert saved() == start, saved()
+
+        # a curve's coordinates, in maths
+        pick("curve")
+        y = insp.get_by_label("y of t")
+        y.fill("sin(2 * t)^2")
+        src = saved()
+        assert "ParametricFunction(lambda t: np.array([np.cos(t), np.sin(2 * t)**2, 0]), t_range=[0, 3])" in src, src
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:
@@ -2242,6 +2600,10 @@ def main() -> int:
                 print(f"ok    {scenario.__name__}  ({time.time() - started:.0f}s)  {scenario.__doc__.splitlines()[0]}")
             except Exception as exc:  # report every scenario, not just the first failure
                 failed.append(scenario.__name__)
+                if os.environ.get("SHOTS"):  # a picture of where it stopped
+                    for context in browser.contexts:
+                        for page in context.pages:
+                            page.screenshot(path=os.path.join(os.environ["SHOTS"], f"fail-{scenario.__name__}.png"))
                 print(f"FAIL  {scenario.__name__}: {type(exc).__name__}: {exc}")
                 traceback.print_exc()
             finally:

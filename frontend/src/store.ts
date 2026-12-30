@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { api, type AppInfo, type Recovery } from './api';
 import { pref, setPref } from './prefs';
-import { renameIdentifiers } from './pyparse';
-import { dependentsOf, FOLLOW_KINDS, isCoupled, isRedraw, linkSources, standsAlone, STANDALONE_KINDS, objectDeps, ownsPosition, remapLink, renameRefs, RESERVED_NAMES, sortByDependencies, wouldCycle } from './construct';
+import { formatChain, parseChain, renameIdentifiers } from './pyparse';
+import { arrangerOf, brokenBy, leaveGroups, membersOf, FOLLOW_KINDS, isCoupled, isRedraw, linkSources, standsAlone, STANDALONE_KINDS, objectDeps, ownsPosition, remapLink, renameRefs, RESERVED_NAMES, sortByDependencies, wouldCycle } from './construct';
 import { bakeTransform, freeShape, atXY, shapeCenter, writeShape } from './geometry';
-import { anchorTo, partSteps, cloneAnim, cloneStep, compoundOf, compounds, findAnim, withBlocks, findStep, forgetObjects, landing, layout, markerTime, newAnim, settleMarkers, placeAnims, placeSteps, removeIds, renameInTimeline, stepEstimate, animEstimate, walk, ensureDefined, type Layout } from './timeline';
+import { anchorTo, partSteps, setupRange, cloneAnim, cloneStep, compoundOf, compounds, findAnim, withBlocks, findStep, forgetObjects, landing, layout, markerTime, newAnim, settleMarkers, placeAnims, placeSteps, removeIds, renameInTimeline, stepEstimate, animEstimate, walk, ensureDefined, type Layout } from './timeline';
 import { setConstants } from './words';
 import type { Anim, Args, Catalog, CatalogEntry, Job, Link, Marker, ObjInfo, ParamMeta, RunResult, SceneDoc, SceneObject, Selection, Signature, Step, StepKind, Template, Tool } from './types';
 
@@ -930,7 +930,7 @@ export function deleteSelection(ripple = false) {
   if (sel.kind === 'marker') return deleteMarker(sel.id);
   if (sel.kind === 'object' || sel.kind === 'objects') {
     const ids = selectedObjectIds(sel);
-    const deps = dependentsOf(state.doc, ids, false);
+    const deps = brokenBy(state.doc, ids);
     if (deps.length) return setState({ panel: 'delete', panelData: ids }); // ask: delete them too, or detach
     return deleteObjects(ids, 'cascade');
   }
@@ -951,6 +951,21 @@ export function deleteObjects(ids: string[], mode: 'cascade' | 'detach') {
   const lay = docLayout();
   const remove = new Set(ids);
   updateDoc((d) => {
+    leaveGroups(d, remove);
+    if (mode === 'detach') {
+      // one only placed by a removed object (`.next_to(a)`) stays where it is
+      const gone = new Map(d.objects.filter((o) => remove.has(o.id)).map((o) => [o.name, '']));
+      const names = (s: string) => renameIdentifiers(s, gone) !== s;
+      for (const o of d.objects) {
+        if (remove.has(o.id) || !names(o.chain)) continue;
+        const calls = parseChain(o.chain);
+        const at = frame?.objects.find((i) => i.id === o.id)?.center;
+        if (!calls?.every((c) => !names(c.args) || c.name === 'next_to' || c.name === 'align_to' || c.name === 'move_to')) continue;
+        o.chain = formatChain(calls.filter((c) => !names(c.args))).replace(/\n/g, '');
+        delete o.chain_layout;
+        if (at && !o.pos) o.pos = [round3(at[0]), round3(at[1])];
+      }
+    }
     // Handle objects built directly from removed ones; only removals propagate further.
     for (let grew = true; grew; ) {
       grew = false;
@@ -1091,24 +1106,38 @@ export function duplicateObject(id: string) {
  * Free geometry is offset so the copy is visible; constructed copies follow their sources.
  */
 export function duplicateObjects(ids: string[]) {
-  const srcs = state.doc.objects.filter((o) => ids.includes(o.id));
-  if (!srcs.length) return;
+  // a copy of a group holds copies of what is in it: with the originals in both, moving one would move the other
+  const all = new Set(ids);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of state.doc.objects) if (all.has(o.id)) for (const m of membersOf(o, state.doc) ?? []) if (!all.has(m.id)) { all.add(m.id); grew = true; }
+  }
+  const srcs = state.doc.objects.filter((o) => all.has(o.id));
+  if (srcs.length) putCopies(srcs, ids, new Map(srcs.map((o) => [o.id, partSteps(state.doc, o)])));
+}
+
+/** Copies of `srcs` (of this scene or another), with the statements that set up their parts; the ones of `ids` end up selected. */
+function putCopies(srcs: SceneObject[], ids: string[], own: Map<string, Step[]>) {
   const newIds: string[] = [];
   updateDoc((d) => {
+    const here = new Set(d.objects.map((o) => o.id));
     const idMap = new Map<string, string>();
     const nameMap = new Map<string, string>();
     const copies: SceneObject[] = [];
     for (const src of srcs) {
       const copy: SceneObject = { ...structuredClone(src), id: uid('o'), name: uniqueName(d, src.name.replace(/\d+$/, '')) };
       delete copy.instance; // a copy of part of an instance is an independent object
+      if (copy.after && !d.timeline.some((s) => s.id === copy.after)) delete copy.after; // (made in another scene)
       idMap.set(src.id, copy.id);
       nameMap.set(src.name, copy.name);
       d.objects.push(copy); // reserve the name for the next uniqueName
       copies.push(copy);
     }
-    for (const copy of copies) {
+    for (const [i, copy] of copies.entries()) {
       remapLink(copy, idMap);
       renameRefs(copy, nameMap);
+      if (ids.includes(srcs[i].id)) newIds.push(copy.id);
+      if (!here.has(srcs[i].id)) continue; // (nothing under it to be moved clear of)
       if (!copy.link || standsAlone(copy)) {
         const shape = freeShape(copy);
         const moved = shape && bakeTransform(shape, { move: [0.5, -0.5] }, shapeCenter(shape));
@@ -1118,26 +1147,30 @@ export function duplicateObjects(ids: string[]) {
         const off = copy.link.offset ?? [0, 0];
         copy.link.offset = [off[0] + 0.3, off[1] - 0.3];
       }
-      newIds.push(copy.id);
     }
     // Copies go right after their originals, then dependencies decide the final order.
     d.objects = d.objects.filter((o) => !copies.includes(o));
     const last = Math.max(...srcs.map((s) => d.objects.findIndex((o) => o.id === s.id)));
-    d.objects.splice(last + 1, 0, ...copies);
+    d.objects.splice(last < 0 ? d.objects.length : last + 1, 0, ...copies);
     sortByDependencies(d);
     // what was set on the parts of an original is set on its copy's
-    for (const src of srcs) {
-      const own = partSteps(d, src);
-      if (!own.length) continue;
-      const at = d.timeline.indexOf(own[own.length - 1]) + 1;
-      d.timeline.splice(at, 0, ...own.map((s) => ({ ...structuredClone(s), id: uid('s'), target: renameIdentifiers(s.target!, nameMap), chain: renameIdentifiers(s.chain ?? '', nameMap) })));
+    for (const [i, src] of srcs.entries()) {
+      const steps = own.get(src.id) ?? [];
+      if (!steps.length) continue;
+      const was = d.timeline.findIndex((s) => s.id === steps[steps.length - 1].id);
+      const at = was < 0 ? setupRange(d, copies[i]).from : was + 1;
+      d.timeline.splice(at, 0, ...steps.map((s) => ({ ...structuredClone(s), id: uid('s'), target: renameIdentifiers(s.target!, nameMap), chain: renameIdentifiers(s.chain ?? '', nameMap) })));
     }
+    const inside = new Set(copies.flatMap((c) => membersOf(c, d) ?? []).map((m) => m.id)); // shown with their group
     const intros = copies.flatMap((copy) => {
+      if (inside.has(copy.id)) return [];
       const entry = state.catalog?.mobjects.find((m) => m.name === copy.ctor);
       const intro = state.autoIntro ? introFor(entry, copy.ctor) : null;
       return intro ? [newAnim(intro, copy.name)] : [];
     });
     if (intros.length) placeAt(d, intros);
+    const shown = state.autoIntro ? [] : copies.filter((c) => !inside.has(c.id) && !NO_INTRO.has(c.ctor)).map((c) => c.name);
+    if (shown.length) placeStepAt(d, { id: uid('s'), kind: 'add', targets: shown });
   });
   selectObjects(newIds);
 }
@@ -1253,8 +1286,38 @@ export function animateParam(name: string, to: number | string, duration = 1) {
 
 // ---------------------------------------------------------------- clipboard
 
-let clipboard: { steps: Step[]; anims: Anim[] } = { steps: [], anims: [] };
+interface Copied { steps: Step[]; anims: Anim[]; objects?: { srcs: SceneObject[]; ids: string[]; own: Map<string, Step[]> } }
+let clipboard: Copied = { steps: [], anims: [] };
+
+/** Copy objects, with everything they are built from: pasted into this scene, or into another one. */
+export function copyObjects(ids: string[]) {
+  const all = new Set(ids);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of state.doc.objects) if (all.has(o.id)) for (const dep of objectDeps(o, state.doc)) if (!all.has(dep)) { all.add(dep); grew = true; }
+  }
+  const srcs = structuredClone(state.doc.objects.filter((o) => all.has(o.id)));
+  clipboard = { steps: [], anims: [], objects: { srcs, ids, own: new Map(srcs.map((o) => [o.id, structuredClone(partSteps(state.doc, o))])) } };
+  toast(`Copied ${ids.length === 1 ? state.doc.objects.find((o) => o.id === ids[0])?.name : `${ids.length} objects`}: paste here or in another scene`);
+}
+
+function pasteObjects({ srcs, ids, own }: NonNullable<Copied['objects']>) {
+  // what this scene still has of what they are built from is shared, as when duplicating; a group's members are its own
+  const here = new Set(state.doc.objects.map((o) => o.id));
+  const need = new Set(ids);
+  const had = { ...state.doc, objects: srcs };
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const o of srcs) if (need.has(o.id)) {
+      const members = new Set((membersOf(o, had) ?? []).map((m) => m.id));
+      for (const dep of objectDeps(o, had)) if (!need.has(dep) && (!here.has(dep) || members.has(dep))) { need.add(dep); grew = true; }
+    }
+  }
+  putCopies(srcs.filter((o) => need.has(o.id)), ids, own);
+}
 export function copyClips() {
+  const objects = selectedObjectIds();
+  if (objects.length) return copyObjects(objects);
   if (state.selection?.kind !== 'clips') return;
   const ids = withBlocks(state.doc, state.selection.ids);
   const steps = state.doc.timeline.filter((s) => ids.has(s.id));
@@ -1275,6 +1338,7 @@ export function cutClips() {
 
 /** Paste at the playhead: animations into the self.play there (or a new one), statements as they were. */
 export function pasteClips() {
+  if (clipboard.objects) return pasteObjects(clipboard.objects);
   const { steps, anims } = clipboard;
   if (!steps.length && !anims.length) return;
   const ids: string[] = [];
@@ -1301,18 +1365,32 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 export interface TransformDelta {
   move?: [number, number];
+  lift?: number; // towards the viewer (3D)
+  exact?: boolean; // not to the grid
   scale?: number; // multiplicative
   stretch?: [number, number]; // multiplicative
   rotate?: number; // degrees, additive
 }
 
-function applyTransform(o: SceneObject, t: TransformDelta, center: [number, number] | null) {
+/** Where an object is on the canvas, and how far towards the viewer (3D). */
+export type Center = [number, number, number?];
+
+function applyTransform(o: SceneObject, t: TransformDelta, center: Center | null) {
+  const snapV = (v: number) => (state.snap && !t.exact ? Math.round(v * 4) / 4 : t.exact ? round3(v) : Math.round(v * 100) / 100);
+  if (t.lift || (t.move && center?.[2] && !o.pos)) {
+    if (isRedraw(o) || ownsPosition(o)) return;
+    const base = o.pos ?? [center?.[0] ?? 0, center?.[1] ?? 0, center?.[2] ?? 0];
+    const z = snapV((base[2] ?? 0) + (t.lift ?? 0));
+    const at = (i: 0 | 1) => (t.move?.[i] ? snapV(base[i] + t.move[i]) : base[i]);
+    o.pos = z ? [at(0), at(1), z] : [at(0), at(1)];
+    return;
+  }
   // Free shapes keep their defining parameters (endpoints, vertices, radius, size) instead of a transform.
   const shape = freeShape(o);
   if (shape) {
     const baked = bakeTransform(shape, t.move ? { move: t.move } : t, shapeCenter(shape));
     if (baked) {
-      if (t.move && state.snap && baked.kind !== 'polygon' && baked.kind !== 'line') {
+      if (t.move && state.snap && !t.exact && baked.kind !== 'polygon' && baked.kind !== 'line' && baked.kind !== 'path') {
         const c = shapeCenter(baked);
         const sc = [snapV(c[0]), snapV(c[1])] as [number, number];
         const fix = bakeTransform(baked, { move: [sc[0] - c[0], sc[1] - c[1]] }, c);
@@ -1336,7 +1414,7 @@ function applyTransform(o: SceneObject, t: TransformDelta, center: [number, numb
 }
 
 /** Show a canvas drag/resize/rotate live without committing it. */
-export function previewTransform(id: string, t: TransformDelta, center: [number, number] | null) {
+export function previewTransform(id: string, t: TransformDelta, center: Center | null) {
   if (state.record) return;
   const doc = structuredClone(state.doc);
   const o = doc.objects.find((x) => x.id === id);
@@ -1346,16 +1424,19 @@ export function previewTransform(id: string, t: TransformDelta, center: [number,
 }
 
 /** Commit a canvas edit: change the object, or in record mode add an .animate clip at the playhead. */
-export function commitTransform(id: string, t: TransformDelta, center: [number, number] | null) {
+export function commitTransform(id: string, t: TransformDelta, center: Center | null) {
   setState({ previewDoc: null });
   const obj = state.doc.objects.find((o) => o.id === id);
   if (!obj) return;
   if (!state.record) {
+    const by = t.move && arrangerOf(obj, state.doc);
+    if (by) return toast(`${obj.name} is arranged by ${by.name}: move or change the group, or ungroup it first`);
     updateDoc((d) => applyTransform(d.objects.find((x) => x.id === id)!, t, center));
     return;
   }
   let chain = '';
-  if (t.move && center) chain = `.move_to(np.array([${fmt(snapV(center[0] + t.move[0]))}, ${fmt(snapV(center[1] + t.move[1]))}, 0]))`;
+  const at = (i: 0 | 1) => fmt(snapV(center![i] + (t.move?.[i] ?? 0)));
+  if ((t.move || t.lift) && center) chain = `.move_to(np.array([${at(0)}, ${at(1)}, ${fmt((center[2] ?? 0) + (t.lift ?? 0))}]))`;
   else if (t.scale !== undefined) chain = `.scale(${round3(t.scale)})`;
   else if (t.stretch) chain = t.stretch[0] !== 1 ? `.stretch(${round3(t.stretch[0])}, 0)` : `.stretch(${round3(t.stretch[1])}, 1)`;
   else if (t.rotate) chain = `.rotate(${round3(t.rotate)} * DEGREES)`;
@@ -1374,6 +1455,87 @@ export function commitTransform(id: string, t: TransformDelta, center: [number, 
   let start = time;
   updateDoc((d) => void (start = placeAt(d, [a], { start: time })));
   setState({ time: frameSnap(start + 1) });
+}
+
+/**
+ * Move several objects at once, to exactly there; when recording, they move together in one self.play at the playhead.
+ * The ones their construction places stay (their names are returned).
+ */
+export function moveObjects(moves: { id: string; by: [number, number]; from: Center }[]): string[] {
+  const fixed: string[] = [];
+  const free = moves.filter(({ id }) => {
+    const o = state.doc.objects.find((x) => x.id === id);
+    if (!o || !ownsPosition(o)) return !!o;
+    fixed.push(o.name);
+    return false;
+  }).filter((m) => Math.hypot(...m.by) > 1e-3);
+  if (!free.length) return fixed;
+  if (!state.record) {
+    updateDoc((d) => { for (const m of free) applyTransform(d.objects.find((x) => x.id === m.id)!, { move: m.by, exact: true }, m.from); });
+    return fixed;
+  }
+  let start = state.time;
+  updateDoc((d) => {
+    start = placeAt(d, free.map((m) => ({
+      ...newAnim('animate', d.objects.find((x) => x.id === m.id)!.name),
+      chain: `.move_to(np.array([${fmt(m.from[0] + m.by[0])}, ${fmt(m.from[1] + m.by[1])}, ${fmt(m.from[2] ?? 0)}]))`,
+    })), { start: frameSnap(state.time) });
+  });
+  setState({ time: frameSnap(start + 1) });
+  return fixed;
+}
+
+export interface NewShape {
+  ctor: string;
+  name: string;
+  args?: Args;
+  chain?: string;
+  pos?: SceneObject['pos'];
+  /** Objects its code names: it is made after them. */
+  from?: string[];
+  /** Made as it appears, from what the others have become by then (else right after they are made). */
+  late?: boolean;
+  /** How it appears: an animation, nothing (it shows something already there), or as new objects do. */
+  intro?: string | null;
+  /** Animations played with its intro. */
+  along?: Anim[];
+}
+
+/** Add an object written by one of the editor's tools, in the right place of the code; returns its id. */
+export function addShape(spec: NewShape): string {
+  const id = uid('o');
+  const entry = state.catalog?.mobjects.find((m) => m.name === spec.ctor);
+  const intro = spec.intro !== undefined ? spec.intro : state.autoIntro ? introFor(entry, spec.ctor) : null;
+  let end: number | null = null;
+  updateDoc((d) => {
+    const obj: SceneObject = { id, name: uniqueName(d, spec.name), ctor: spec.ctor, args: { ...spec.args }, pos: spec.pos ?? null, chain: spec.chain ?? '', ...(spec.chain ? { chain_layout: [spec.chain] } : {}) };
+    // after the last of what it names, both in the timeline and in the list
+    const index = (after?: string) => (after ? d.timeline.findIndex((s) => s.id === after) : -1);
+    const from = d.objects.filter((o) => spec.from?.includes(o.id));
+    const last = from.reduce<SceneObject | null>((a, o) => (!a || index(o.after) >= index(a.after) ? o : a), null);
+    if (last?.after) obj.after = last.after;
+    d.objects.splice(last ? d.objects.indexOf(last) + 1 : d.objects.length, 0, obj);
+    let step: string | undefined;
+    if (intro) {
+      const a = newAnim(intro, obj.name);
+      end = placeAt(d, [a, ...(spec.along ?? [])]) + animEstimate(a);
+      step = findAnim(d, a.id)?.step.id;
+    } else if (spec.intro === undefined && !NO_INTRO.has(spec.ctor)) {
+      const add: Step = { id: uid('s'), kind: 'add', targets: [obj.name] };
+      placeStepAt(d, add);
+      step = add.id;
+    }
+    createWhereIntroduced(d, obj, step);
+    if (spec.late && step) {
+      const i = index(step);
+      if (i > 0) obj.after = d.timeline[i - 1].id;
+      d.objects = [...d.objects.filter((o) => o !== obj), obj]; // the last thing made there
+    }
+    sortByDependencies(d);
+  });
+  selectObjects([id]);
+  if (end !== null) setState({ time: frameSnap(end) });
+  return id;
 }
 
 export function docKey(doc: SceneDoc): string {

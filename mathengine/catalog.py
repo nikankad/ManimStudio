@@ -78,7 +78,8 @@ FEATURED_ANIMATIONS = [
 
 # Animation classes that don't take a single mobject as first argument.
 SKIP_ANIMATIONS = {"Animation",  # does nothing by itself
-                   "ApplyPointwiseFunctionToCenter"}  # broken in manim itself: never passes its mobject on
+                   "ApplyPointwiseFunctionToCenter",  # broken in manim itself: never passes its mobject on
+                   "SmoothedVectorizedHomotopy"}  # broken in manim itself: uses a name it doesn't import
 
 COMMON_METHODS = [
     "shift", "move_to", "next_to", "to_edge", "to_corner", "align_to", "scale", "rotate", "flip",
@@ -117,7 +118,7 @@ NAME_OPTIONS = {
     "language": ['"python"', '"javascript"', '"typescript"', '"c"', '"cpp"', '"rust"', '"go"', '"java"',
                  '"haskell"', '"julia"', '"latex"', '"bash"', '"json"', '"html"', '"css"', '"sql"'],
 }
-PATH_PARAMS = {"file_name", "code_file", "filename_or_array", "background_image"}
+PATH_PARAMS = {"file_name", "code_file", "filename_or_array", "background_image", "sound_file"}
 SCALE_OPTIONS = ["LinearBase()", "LogBase()", "LogBase(base=10, custom_labels=True)"]
 # Classes users pass as references to other mobjects.
 _MOB_REF = ("Mobject", "VMobject", "Line", "Arc", "Group", "VGroup", "MovingCamera", "Rectangle", "Square", "CoordinateSystem")
@@ -153,6 +154,32 @@ def _expr_repr(value: Any, colors: dict[str, str], dirs: dict[tuple, str], depth
 
 def _names_in(ann: str) -> list[str]:
     return re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ann)
+
+
+# What a function is given and gives back when its annotation doesn't say: a start that works, for each class or method.
+_STARTS = {
+    "ApplyFunction": "lambda m: m.scale(1.5).set_color(YELLOW)", "ApplyComplexFunction": "lambda z: z + 0.1 * z**2",
+    "ApplyPointwiseFunction": "lambda p: p + 0.2 * np.sin(p)", "PhaseFlow": "lambda p: np.array([-p[1], p[0], 0])",
+    "ComplexHomotopy": "lambda z, t: z * np.exp(1j * t * PI / 2)",
+    "UpdateFromFunc": "lambda m: m.rotate(1 * DEGREES)", "UpdateFromAlphaFunc": "lambda m, a: m.set_opacity(a)",
+    "ChangingDecimal": "lambda a: 10 * a", "plot_surface": "lambda u, v: 0.3 * np.sin(u * v)",
+    "plot_polar_graph": "lambda theta: 2 * np.sin(3 * theta)", "apply_complex_function": "lambda z: z + 0.1 * z**2",
+    "sort_submobjects": "lambda p: p[0]", "sort": "lambda p: p[0]",
+}
+
+
+def _start_functions(params: list[dict], names: list[str]) -> None:
+    """Give the function a class or method needs the start that fits it."""
+    start = next((_STARTS[n] for n in names if n in _STARTS), None)
+    if start:
+        for p in params:
+            if p["kind"] == "function":
+                p["template"] = start
+                break
+    if "plot_surface" in names:
+        for p in params:
+            if p["name"] in ("u_range", "v_range"):  # their default, None, makes manim fail
+                p.update(kind="range", required=True, template="[-2, 2]")
 
 
 def _callable_template(ann: str, name: str) -> str:
@@ -717,6 +744,12 @@ _NON_CHAIN = ("get_", "has_", "is_", "init_", "generate_", "interpolate", "align
               "match_points", "save_state", "restore", "append_vectorized", "invert", "force_direction", "gen_",
               "point_at", "stop_angle", "save_image", "show", "null_point", "reduce_", "position_tip", "pop_tips",
               "polyline_to", "path_to", "get_mob_from")
+# …except these, which start like those but are part of how scenes are written: drawing a path point by point,
+# lining things up, remembering a state and pausing updaters. They all return the object.
+_CHAIN_TOO = {"align_to", "align_on_border", "set_points", "set_points_as_corners", "set_points_smoothly", "start_new_path",
+              "add_points_as_corners", "add_line_to", "add_cubic_bezier_curve_to", "add_quadratic_bezier_curve_to",
+              "add_smooth_curve_to", "close_path", "insert_n_curves", "match_points", "invert", "save_state", "restore",
+              "suspend_updating", "resume_updating", "add_background_rectangle_to_submobjects"}
 
 
 def _returns(fn: Any) -> str:
@@ -748,7 +781,7 @@ def methods_of(cls: type) -> list[str]:
     own = {k.__name__ for k in cls.__mro__}
     names = []
     for n in dir(cls):
-        if n.startswith("_") or n.startswith(_NON_CHAIN):
+        if n.startswith("_") or (n.startswith(_NON_CHAIN) and n not in _CHAIN_TOO):
             continue
         attr = inspect.getattr_static(cls, n, None)
         fn = getattr(cls, n, None)
@@ -941,10 +974,109 @@ def param_docs(cls: type) -> dict[str, str]:
     return out
 
 
+# Settings manim’s own documentation says nothing about (tests/test_functions.py checks that none is left without help).
+_ALSO = {
+    "complex_homotopy": "Where each point goes, as a complex number, given the point and how far along it is (0 to 1).",
+    "end_anim": "The animation it turns into.", "n_segments": "How many pieces the flash is drawn with; more is smoother.",
+    "path": "The line or curve it moves along.", "scale_factor": "How many times as big it gets.",
+    "time_width": "How long the flash is, as a part of the whole line.", "tracked_mobject": "What it keeps its distance from.",
+    "virtual_time": "How long the flow carries each point; more takes it further.",
+    "name": "Its name in manim’s own messages. The variable in the code is the name at the top.",
+    "target": "Used by manim itself (MoveToTarget): what it turns into.",
+    "background_stroke_opacity": "How opaque the outline behind it is, 0 to 1.",
+    "sheen_direction": "Which way a gradient or gloss runs, as a direction.",
+    "pre_function_handle_to_anchor_scale_factor": "How far curve handles are pulled in while a function bends it; rarely changed.",
+    "background_image": "A picture its stroke and fill are painted with, by file name.",
+    "shade_in_3d": "Whether light and depth change its colour in a 3D scene.",
+    "cap_style": "How the ends of its lines are drawn: round, butt or square.",
+    "make_smooth_after_applying_functions": "Whether it is smoothed again after a function bends it.",
+    "tip_length": "How long an arrow tip added to it is.",
+    "normal_vector": "The direction an arc’s plane faces (3D).",
+    "tip_style": 'Style of an arrow tip added to it, as a dictionary: {"stroke_width": 3}.',
+    "num_components": "How many points an arc is built from; more is closer to a true circle.",
+    "start_angle": "Where the arc begins, as an angle from the right.",
+    "surface_piece_config": "Style of the small faces a surface is made of, as a dictionary.",
+    "length": "How long the tip is.",
+    "int_func": "How a count between two whole numbers is rounded: np.floor, np.ceil, np.round.",
+    "angle": "How far the arc goes round, from where it begins.",
+    "organize_left_to_right": "Whether the pieces are put in the order they appear, left to right.",
+    "tex_template": "The LaTeX preamble and packages it is compiled with.",
+    "arg_separator": "What is put between the strings it is given.",
+    "substrings_to_isolate": "Pieces to keep apart, so each can be coloured or animated.",
+    "tex_to_color_map": 'Colours for pieces of the text: {"x": RED}.',
+    "tex_environment": "The LaTeX environment around it: align*, center…",
+    "function": "What is done to it, given the object, or each of its points.",
+    "vmobject": "The shape it is drawn around.",
+    "sharpness": "How pointed the brace’s curls are.",
+    "density": "How many points it is made of for each unit of length.",
+    "width": "How wide it is.",
+    "value": "What it starts at.",
+    "start_point": "Where it begins.",
+    "end_point": "Where it ends.",
+    "partitions": "The layers of vertices, for the “partite” layout: [[1, 2], [3, 4]].",
+    "root_vertex": "The vertex at the top, for the “tree” layout.",
+    "aspect_ratio": "Width divided by height.",
+    "pixel_array_dtype": "The number type of its pixels; rarely changed.",
+    "resampling_algorithm": "How its pixels are smoothed when it is scaled.",
+    "tab_width": "How many spaces a tab is worth.",
+    "disable_ligatures": "Draws letters one by one (fi, fl), so each can be animated.",
+    "exclude_origin_tick": "Leaves out the tick at 0.",
+    "location": "Where the point is.",
+    "update_function": "What happens to the object on each frame, given the object (and how far along it is, 0 to 1).",
+    "colors": "The colours it goes through, in order.",
+    "max_stroke_width": "How thick the line gets.",
+    "cycle_rate": "How many times it goes round each second.",
+    "back_and_forth": "Whether it goes back the way it came.",
+    "draw_rate_func": "The easing of drawing the line.",
+    "fade_rate_func": "The easing of the line fading.",
+    "mark_paths_closed": "Marks each ring as closed for manim; rarely changed.",
+    "start": "Where it begins.",
+    "end": "Where it ends.",
+    "start_anchor": "Where the curve begins.",
+    "start_handle": "What it heads towards as it leaves its start.",
+    "end_handle": "What it comes from as it reaches its end.",
+    "end_anchor": "Where the curve ends.",
+    "num_dashes": "How many dashes the line is cut into.",
+    "dashed_ratio": "How much of the line is dash rather than gap, 0 to 1.",
+    "dash_offset": "Slides the dashes along the line; 1 is one dash and its gap.",
+    "equal_lengths": "Whether dashes are the same length all along (else they follow its points).",
+    "x_range": "The x values it is drawn for: from, to, step.",
+    "filename_or_array": "The picture file, or its pixels as an array.",
+    "invert": "Swaps light and dark.",
+    "image_mode": "How its pixels are stored: RGBA, L…",
+    "camera": "The camera whose picture it shows.",
+    "default_display_frame_config": "Style of the frame around the picture, as a dictionary.",
+    "justify": "Stretches lines to the same width.",
+    "center": "Where its centre is.",
+    "background_line_style": "Style of the main grid lines, as a dictionary.",
+    "faded_line_style": "Style of the fainter lines in between, as a dictionary.",
+    "faded_line_ratio": "How many fainter lines there are for each main one.",
+    "default_label_scale_val": "How big its labels are.",
+    "tex_string": "The LaTeX it shows.",
+    "line_spacing": "The gap between lines; -1 is the font’s own.",
+    "slant": "NORMAL, ITALIC or OBLIQUE.",
+    "weight": "NORMAL, BOLD and the weights around them.",
+    "t2c": 'Colours for words: {"word": RED}.',
+    "t2f": 'Fonts for words: {"word": "Georgia"}.',
+    "t2g": 'Gradients for words: {"word": (RED, BLUE)}.',
+    "t2s": 'Slants for words: {"word": ITALIC}.',
+    "t2w": 'Weights for words: {"word": BOLD}.',
+    "gradient": "Colours the text goes through from left to right.",
+    "include_underline": "Whether there is a line under it.",
+    "match_underline_width_to_text": "Makes the line as wide as the title (else nearly as wide as the frame).",
+    "underline_buff": "The gap between the title and its line.",
+    "mobject": "The object it belongs to.",
+    "artificial_width": "The width it pretends to have when things are placed next to it.",
+    "artificial_height": "The height it pretends to have when things are placed next to it.",
+    "time_per_char": "Seconds for each letter.",
+    "affects_speed_updaters": "Whether updaters that use dt speed up and slow down with it.",
+}
+
+
 def _help(name: str, docs: dict[str, str], animation: bool) -> str:
     if animation and name in ANIMATION_HELP:
         return ANIMATION_HELP[name]
-    return docs.get(name) or MOBJECT_HELP.get(name, "")
+    return docs.get(name) or MOBJECT_HELP.get(name) or _ALSO.get(name, "")
 
 
 def _clean_doc(doc: str) -> str:
@@ -1087,6 +1219,7 @@ def signature(expr: str, namespace: dict[str, Any] | None = None, object_classes
         is_anim = issubclass(target, m.Animation)
         out = {"name": expr, "params": class_params(target, skip_first=is_anim), "doc": _doc(target),
                "animation": is_anim, "vector": _is_vmobject(target), "returns": expr if issubclass(target, m.Mobject) else ""}
+        _start_functions(out["params"], [k.__name__ for k in target.__mro__])
         if issubclass(target, m.Mobject):
             out["methods"] = methods_of(target)
             out["factories"] = factories_of(target)
@@ -1111,6 +1244,7 @@ def signature(expr: str, namespace: dict[str, Any] | None = None, object_classes
                 params[-1]["kind"] = "values"
             if p.kind is p.KEYWORD_ONLY:
                 params[-1]["kwonly"] = True
+        _start_functions(params, [expr.split(".")[-1]])
         ret = _returns(target)
         return {"name": expr, "params": params, "doc": _clean_doc(inspect.getdoc(target) or ""),
                 "animation": False, "vector": True, "returns": ret if _mobject_class(ret) else ""}

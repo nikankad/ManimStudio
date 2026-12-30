@@ -68,3 +68,32 @@ export function ends(args: Args, params: Param[]): Args | null {
   if (more.length || !params.some((p) => p.name === 'start') || !params.some((p) => p.name === 'end') || start?.startsWith('*')) return null;
   return { ...(start ? { start } : {}), ...(end ? { end } : {}) };
 }
+
+/** Shapes made in a loop, in a list: `*[Dot().shift(i * RIGHT) for i in range(5)]`. */
+export interface Each { body: string; vars: string; over: string; open: string; close: string }
+
+/** Where a word of Python stands by itself outside brackets and strings, from `from` on (-1: nowhere). */
+function wordAt(src: string, word: string, from: number): number {
+  for (let i = from; i < src.length; i++) {
+    if (src[i] === '"' || src[i] === "'") {
+      const q = src[i];
+      for (i++; i < src.length && src[i] !== q; i++) if (src[i] === '\\') i++;
+    } else if ('([{'.includes(src[i])) {
+      const end = closing(src, i);
+      if (end < 0) return -1;
+      i = end;
+    } else if (src.startsWith(word, i) && !/\w/.test(src[i - 1] ?? ' ') && !/\w/.test(src[i + word.length] ?? ' ')) return i;
+  }
+  return -1;
+}
+
+export function parseEach(src: string): Each | null {
+  const m = src.trim().match(/^(\*?\s*[[(])([\s\S]*)([\])])$/);
+  if (!m || closing(src.trim(), m[1].length - 1) !== src.trim().length - 1) return null;
+  const inner = m[2];
+  const loop = wordAt(inner, 'for', 0);
+  const within = loop < 0 ? -1 : wordAt(inner, 'in', loop);
+  if (loop <= 0 || within < 0 || wordAt(inner, 'for', within) >= 0) return null; // (a loop in a loop stays code)
+  return { body: inner.slice(0, loop).trim(), vars: inner.slice(loop + 3, within).trim(), over: inner.slice(within + 2).trim(), open: m[1], close: m[3] };
+}
+export const formatEach = (e: Each) => `${e.open}${e.body} for ${e.vars} in ${e.over}${e.close}`;

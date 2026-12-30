@@ -76,7 +76,7 @@ manim-studio import scene.py -o scene.manimstudio             # convert a file t
 ```
 
 Shortcuts: Space play · J/K/L · ←/→ frame · M marker · S snap · Del / ⇧Del ripple delete · ⌘Z/⇧⌘Z ·
-⌘S · ⌘D duplicate · PgUp/PgDn scene · 1–7 drawing tools · ? or F1 help.
+⌘S · ⌘D duplicate · PgUp/PgDn scene · 1–8 drawing tools · ? or F1 help.
 
 ## How it works
 
@@ -112,3 +112,6 @@ uv pip install -e '.[dev]' && pytest        # tests render real frames; LaTeX te
 `scripts/object_pictures.py` redraws the library's pictures (needs LaTeX), `scripts/verify_controls.py` checks every parameter control against manim (rerun after upgrading manim);
 `scripts/ui_workflow.py` and `scripts/ui_smoke.py` drive the editor in Chromium via Playwright. Design notes:
 [`docs/research/math-object-creation.md`](docs/research/math-object-creation.md).
+
+What the editor can't do yet that manim code can, and what has been closed, is tracked in
+[`docs/GAPS.md`](docs/GAPS.md).

@@ -168,8 +168,8 @@ function LibItem({ entry, onActivate, label }: { entry: CatalogEntry; onActivate
     >
       {picture && <span className="lib-pic" style={picture} aria-hidden />}
       <span className="lib-name">{label ?? entry.name}</span>
-      <button className="lib-add" tabIndex={-1} aria-label={`Add ${entry.name}`} title="Add it at the playhead"
-        onClick={(ev) => { ev.stopPropagation(); leaveSearch(); onActivate(entry); ev.currentTarget.blur(); }} onDoubleClick={(ev) => ev.stopPropagation()}>+</button>
+      <span className="lib-add" aria-hidden="true" title="Add it at the playhead"
+        onClick={(ev) => { ev.stopPropagation(); leaveSearch(); onActivate(entry); ev.currentTarget.blur(); }} onDoubleClick={(ev) => ev.stopPropagation()}>+</span>
     </div>
   );
 }

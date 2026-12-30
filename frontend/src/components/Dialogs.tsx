@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { api, type FunctionAnalysis } from '../api';
-import { dependentsOf, geoType, literal, RESERVED_NAMES, sortByDependencies } from '../construct';
+import { brokenBy, geoType, literal, RESERVED_NAMES, sortByDependencies } from '../construct';
 import {
   createParam, placeAt, deleteObjects, emptyDoc, frameSnap, getState, params, selectObjects, setState, toast, uid, uniqueName, updateDoc, useStore,
 } from '../store';
@@ -212,7 +212,7 @@ export function GraphBuilder() {
 export function DeleteDialog() {
   const doc = useStore((s) => s.doc);
   const ids = (useStore((s) => s.panelData) as string[] | null) ?? [];
-  const deps = dependentsOf(doc, ids, false);
+  const deps = brokenBy(doc, ids);
   const names = doc.objects.filter((o) => ids.includes(o.id)).map((o) => o.name);
   return (
     <Modal title={`Delete ${names.join(', ')}`}>

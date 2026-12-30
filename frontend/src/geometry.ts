@@ -6,7 +6,8 @@
 // editable through its defining parameters. Anything written as custom Python falls back to the
 // generic transform fields (pos / scale / stretch / rotation).
 
-import { evalNumber, evalVector, fmtNum, splitTop } from './pyparse';
+import { chainCalls } from './keyframes';
+import { evalNumber, evalVector, fmtNum, parseList, splitTop } from './pyparse';
 import { standsAlone } from './construct';
 import type { Pt, SceneObject } from './types';
 
@@ -15,7 +16,8 @@ export type Shape =
   | { kind: 'line'; start: Pt; end: Pt }
   | { kind: 'circle'; center: Pt; r: number }
   | { kind: 'rect'; center: Pt; w: number; h: number; angle: number; square: boolean }
-  | { kind: 'polygon'; vertices: Pt[] };
+  | { kind: 'polygon'; vertices: Pt[] }
+  | { kind: 'path'; vertices: Pt[]; smooth: boolean }; // a VMobject drawn through points; closed when it ends where it starts
 
 export const LINE_LIKE = new Set(['Line', 'DashedLine', 'Arrow', 'DoubleArrow']);
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -27,7 +29,7 @@ const identity = (o: SceneObject) => (o.scale ?? 1) === 1 && (o.stretch ?? [1, 1
 const pt2 = (src: string | undefined, fallback: Pt | null): Pt | null => {
   if (src === undefined || src.trim() === '') return fallback;
   const v = evalVector(src);
-  return v && v.length >= 2 ? [v[0], v[1]] : null;
+  return v && v.length >= 2 && !v[2] ? [v[0], v[1]] : null; // (one with depth is left as written: a handle would flatten it)
 };
 export const fmtPt = (p: Pt) => `np.array([${fmtNum(p[0])}, ${fmtNum(p[1])}, 0])`;
 
@@ -64,7 +66,36 @@ export function freeShape(o: SceneObject): Shape | null {
     const vs = splitTop(a['*']).map((s) => pt2(s, null));
     return vs.length >= 3 && vs.every(Boolean) ? { kind: 'polygon', vertices: vs as Pt[] } : null;
   }
+  if (c === 'VMobject') {
+    if (o.pos || !identity(o)) return null;
+    const vs = pathCall(o)?.points.map((s) => pt2(s, null));
+    return vs && vs.length >= 2 && vs.every(Boolean) ? { kind: 'path', vertices: vs as Pt[], smooth: /set_points_smoothly/.test(o.chain) } : null;
+  }
   return null;
+}
+
+/** The one call that gives a VMobject its points, `.set_points_smoothly([…])`; null when others change them. */
+function pathCall(o: SceneObject) {
+  const calls = chainCalls(o.chain) ?? [];
+  const draws = calls.filter((c) => /^(set_points|add_|start_new_path|close_path|append|shift|move_to|scale|rotate|stretch|flip|next_to|to_|align|arrange|apply_|become|match_)/.test(c.name));
+  if (draws.length !== 1 || !/^set_points_(smoothly|as_corners)$/.test(draws[0].name)) return null;
+  const points = parseList(draws[0].args);
+  return points ? { call: draws[0], points } : null;
+}
+
+export const pathCode = (vertices: Pt[], smooth: boolean) => `.${smooth ? 'set_points_smoothly' : 'set_points_as_corners'}([${vertices.map(fmtPt).join(', ')}])`;
+export const isClosed = (vs: Pt[]) => vs.length > 2 && dist(vs[0], vs[vs.length - 1]) < 1e-6;
+
+/** The points that matter of a line drawn by hand: those it can't lose without straying more than `tol`. */
+export function simplify(points: Pt[], tol: number): Pt[] {
+  if (points.length < 3) return points;
+  const a = points[0], b = points[points.length - 1];
+  let at = 0, far = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const d = dist(points[i], nearestOnSegment(points[i], a, b).pt);
+    if (d > far) { far = d; at = i; }
+  }
+  return far <= tol ? [a, b] : [...simplify(points.slice(0, at + 1), tol).slice(0, -1), ...simplify(points.slice(at), tol)];
 }
 
 /** Write a shape back into the object's defining arguments. */
@@ -96,6 +127,12 @@ export function writeShape(o: SceneObject, s: Shape): void {
       return;
     case 'polygon':
       a['*'] = s.vertices.map(fmtPt).join(', ');
+      return;
+    case 'path': {
+      const { call } = pathCall(o)!;
+      o.chain = o.chain.slice(0, call.at) + pathCode(s.vertices, s.smooth) + o.chain.slice(call.end);
+      o.chain_layout = [o.chain]; // on the line that makes it
+    }
   }
 }
 
@@ -119,6 +156,7 @@ export function handlesOf(s: Shape): Handle[] {
     case 'line': return [{ id: 'start', pt: s.start, title: 'Start point' }, { id: 'end', pt: s.end, title: 'End point' }];
     case 'circle': return [{ id: 'r', pt: [s.center[0] + s.r, s.center[1]], title: `Radius ${fmtNum(s.r)}` }];
     case 'rect': return CORNERS.map(([sx, sy], i) => ({ id: `c${i}`, pt: add(s.center, rot([(sx * s.w) / 2, (sy * s.h) / 2], s.angle)), title: 'Corner (opposite corner stays)' }));
+    case 'path': return (isClosed(s.vertices) ? s.vertices.slice(0, -1) : s.vertices).map((v, i) => ({ id: `v${i}`, pt: v, title: `Point ${i + 1} (Alt-click to remove)` }));
     case 'polygon': return s.vertices.map((v, i) => ({ id: `v${i}`, pt: v, title: `Vertex ${i + 1} (Alt-click to remove)` }));
   }
 }
@@ -138,6 +176,10 @@ export function dragHandle(s: Shape, id: string, p: Pt): Shape {
       return { ...s, w, h, center: add(opp, half) };
     }
     case 'polygon': return { ...s, vertices: s.vertices.map((v, k) => (`v${k}` === id ? p : v)) };
+    case 'path': {
+      const last = s.vertices.length - 1;
+      return { ...s, vertices: s.vertices.map((v, k) => (`v${k}` === id || (id === 'v0' && k === last && isClosed(s.vertices)) ? p : v)) };
+    }
     default: return s;
   }
 }
@@ -155,7 +197,7 @@ export function bakeTransform(s: Shape, t: { move?: Pt; scale?: number; stretch?
   switch (s.kind) {
     case 'point': return t.move ? { ...s, center: map(s.center) } : null; // a dot's scale/rotation are style, not geometry
     case 'line': return { ...s, start: map(s.start), end: map(s.end) };
-    case 'polygon': return { ...s, vertices: s.vertices.map(map) };
+    case 'polygon': case 'path': return { ...s, vertices: s.vertices.map(map) };
     case 'circle':
       if (t.stretch || t.rotate) return null;
       return { ...s, center: t.move ? add(s.center, t.move) : s.center, r: s.r * (t.scale ?? 1) };
@@ -178,7 +220,7 @@ export function shapeCenter(s: Shape): Pt {
   switch (s.kind) {
     case 'point': case 'circle': case 'rect': return s.center;
     case 'line': return [(s.start[0] + s.end[0]) / 2, (s.start[1] + s.end[1]) / 2];
-    case 'polygon': {
+    case 'polygon': case 'path': {
       const xs = s.vertices.map((v) => v[0]), ys = s.vertices.map((v) => v[1]);
       return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
     }

@@ -125,8 +125,8 @@ div.lib-item { position: relative; }
 .lib-pic { flex: none; pointer-events: none; }
 .lib-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .lib-item.pictured .lib-name { font-size: 11px; color: #c4c6cf; }
-.lib-add { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0; line-height: 1; border-radius: 4px; background: var(--blue-solid); border: none; color: #fff; opacity: 0; }
-.lib-item:hover .lib-add, .lib-add:focus-visible { opacity: 1; }
+.lib-add { display: flex; align-items: center; justify-content: center; font-size: 13px; cursor: pointer; position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0; line-height: 1; border-radius: 4px; background: var(--blue-solid); border: none; color: #fff; opacity: 0; }
+.lib-item:hover .lib-add { opacity: 1; }
 .lib-item:hover, .lib-item:focus-visible { border-color: var(--blue); }
 .lib-item:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--blue); }
 .lib-item.animation { border-left: 3px solid #8f6ad8; }
@@ -448,6 +448,8 @@ input.timecode { background: #141416; border: 1px solid var(--blue); border-radi
 .tool-btn.on { background: var(--blue-solid); border-color: var(--blue-solid); color: #fff; }
 .entry .field { width: 130px; padding: 2px 6px; font-size: 11px; }
 .stage.drawing .overlay { cursor: crosshair; }
+.stage.orbiting .overlay { cursor: grab; }
+.stage.orbiting .overlay:active { cursor: grabbing; }
 .sel-box.multi { stroke-dasharray: 4 3; cursor: default; }
 .sel-box.constructed { stroke: #b48ae8; stroke-dasharray: 5 3; cursor: default; }
 .geo-handle { fill: var(--accent); stroke: #fff; stroke-width: 1.5; cursor: grab; }
@@ -851,6 +853,21 @@ button.lib-item { text-align: left; font-size: 11px; overflow: hidden; text-over
 .part-trail button { padding: 1px 4px; }
 .part-trail b { color: var(--accent); }
 .part-box { fill: rgba(240, 172, 95, 0.12); stroke: var(--warn); stroke-width: 1.5; pointer-events: none; }
+.part-box.chosen { stroke-dasharray: 4 3; fill: none; }
+.motion-card { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px 4px; margin: 4px 0; background: rgba(255, 255, 255, 0.02); min-width: 0; }
+.motion-card > code { display: block; overflow-wrap: anywhere; color: var(--muted); }
+.view3d .row.wrap { flex-wrap: wrap; margin-top: 6px; }
+.view3d .chips { margin-top: 6px; }
+.fn-field { flex: 1; min-width: 0; }
+.fn-field .row > .mono.muted { flex: none; }
+.each-card .nowrap { white-space: nowrap; }
+.each-card .num { width: 34px; flex: none; }
+.each-card > .made-card { margin-top: 0; }
+.arrange .seg { flex: 1; min-width: 0; }
+.arrange .seg button { flex: 1 1 0; min-width: 0; }
+.arrange .seg.icons button { font-size: 14px; line-height: 1.2; color: var(--text); }
+.arrange .seg button:disabled { opacity: 0.4; }
+.arrange > .row { flex-wrap: wrap; margin-top: 6px; }
 .made-card { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; margin: 4px 0; background: rgba(255, 255, 255, 0.02); min-width: 0; }
 .made-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 4px 2px; text-align: left; border-color: transparent; background: transparent; }
 .made-src { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
