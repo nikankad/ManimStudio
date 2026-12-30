@@ -2835,7 +2835,98 @@ class Deep(ThreeDScene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def by_hand(b):
+    """Layout and curves by hand: lines things up while dragging, members of a row change places and gaps, curves have handles"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "hand.py")
+    open(path, "w").write("""from manim import *
+
+
+class Hand(Scene):
+    def construct(self):
+        s = Square(side_length=1).move_to(np.array([-4.1, 2.13, 0]))
+        d = Circle(radius=0.3).move_to(np.array([0, -3, 0]))
+        a = Square(side_length=0.6)
+        b = Circle(radius=0.3)
+        c = Triangle().scale(0.3)
+        row = VGroup(a, b, c).arrange(RIGHT, buff=0.5)
+        bend = CubicBezier(4 * RIGHT, 4 * RIGHT + UP, 6 * RIGHT + UP, 6 * RIGHT)
+        path = VMobject()
+        path.start_new_path(np.array([3, -2, 0]))
+        path.add_line_to(np.array([4, -2, 0]))
+        path.add_cubic_bezier_curve_to(np.array([5, -2, 0]), np.array([5, -3, 0]), np.array([6, -3, 0]))
+        wave = VMobject().set_points_smoothly([[-6, -2, 0], [-5, -1, 0], [-4, -2, 0]])
+        self.add(s, d, row, bend, path, wave)
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        start = saved()
+        settled()
+
+        def drag(a, c, stop=None):
+            pg.mouse.move(*at(*a))
+            pg.mouse.down()
+            pg.mouse.move(*at(*c), steps=8)
+            if stop:
+                stop()
+            pg.mouse.up()
+
+        # near another's centre line it takes it exactly, though that isn't on the grid
+        pick("d")
+
+        def guided():
+            assert pg.locator("svg.overlay .guide").count() >= 1
+
+        drag((0, -3), (-2, 2.1), guided)
+        src = saved()
+        assert "d.move_to(np.array([-2, 2.13, 0]))" in src, src
+        undo()
+        assert saved() == start, saved()
+
+        # a member of a row dragged past the next one
+        pick("a")
+        drag((-1.1, 0), (0.4, 0))
+        src = saved()
+        assert "row = VGroup(b, a, c).arrange(RIGHT, buff=0.5)" in src, src
+        undo()
+        settled()
+        pick("c")
+        x = 1.06
+        drag((x, 0), (x + 0.5, 0))
+        src = saved()
+        assert re.search(r"row = VGroup\(a, b, c\).arrange\(RIGHT, buff=(0\.9|0\.95|1|1\.05)\)", src), src
+        undo()
+        settled()
+        assert saved() == start, saved()
+
+        # the handles of curves
+        pick("bend")
+        pg.wait_for_timeout(500)
+        assert pg.locator("svg.overlay .pull-handle").count() == 2 and pg.locator("svg.overlay circle.geo-handle").count() == 2
+        drag((4, 1), (4, 2))
+        src = saved()
+        assert "CubicBezier(4 * RIGHT, np.array([4, 2, 0]), 6 * RIGHT + UP, 6 * RIGHT)" in src, src
+        undo()
+        pick("path")
+        pg.wait_for_timeout(500)
+        drag((4, -2), (4, -1))  # a point takes the handle at it along
+        src = saved()
+        assert "path.add_line_to(np.array([4, -1, 0]))\n        path.add_cubic_bezier_curve_to(np.array([5, -1, 0]), np.array([5, -3, 0]), np.array([6, -3, 0]))" in src, src
+        undo()
+        pick("wave")
+        insp.get_by_role("button", name="Give it handles").click()
+        src = saved()
+        assert "wave = VMobject().start_new_path(np.array([-6, -2, 0])).add_cubic_bezier_curve_to(" in src and src.count("add_cubic_bezier_curve_to") == 3, src
+        settled()
+        assert pg.locator("svg.overlay .pull-handle").count() == 4
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

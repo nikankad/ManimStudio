@@ -6,7 +6,7 @@
 // editable through its defining parameters. Anything written as custom Python falls back to the
 // generic transform fields (pos / scale / stretch / rotation).
 
-import { chainCalls } from './keyframes';
+import { chainCalls, splitWithSpans } from './keyframes';
 import { evalNumber, evalVector, fmtNum, parseList, splitTop } from './pyparse';
 import { standsAlone } from './construct';
 import type { Pt, SceneObject } from './types';
@@ -17,7 +17,11 @@ export type Shape =
   | { kind: 'circle'; center: Pt; r: number }
   | { kind: 'rect'; center: Pt; w: number; h: number; angle: number; square: boolean }
   | { kind: 'polygon'; vertices: Pt[] }
-  | { kind: 'path'; vertices: Pt[]; smooth: boolean }; // a VMobject drawn through points; closed when it ends where it starts
+  | { kind: 'path'; vertices: Pt[]; smooth: boolean } // a VMobject drawn through points; closed when it ends where it starts
+  | { kind: 'curve'; points: CurvePoint[] }; // a path of lines and Béziers, or an arc between two points
+
+/** A point a curve goes through, or (`of`: which point) one that pulls it as it leaves or reaches that point. */
+export interface CurvePoint { pt: Pt; label: string; of?: number }
 
 export const LINE_LIKE = new Set(['Line', 'DashedLine', 'Arrow', 'DoubleArrow']);
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -33,13 +37,31 @@ const pt2 = (src: string | undefined, fallback: Pt | null): Pt | null => {
 };
 export const fmtPt = (p: Pt) => `np.array([${fmtNum(p[0])}, ${fmtNum(p[1])}, 0])`;
 
+const RESHAPE = /^(scale|stretch|rotate|flip|set_width|set_height|match_|apply_|become|scale_to_fit_\w+|stretch_to_fit_\w+|replace|surround)/;
+const RESHAPES = /\.(scale|stretch|rotate|flip|set_|match_|apply_|become|replace|surround)/;
+
+/** Where an object's own methods put it, starting from `from`; null when that depends on something else. */
+function placedAt(o: SceneObject, from: Pt | null): Pt | null {
+  let at = from;
+  for (const c of chainCalls(o.chain) ?? []) {
+    if (c.name === 'shift') {
+      const parts = splitTop(c.args).map((x) => pt2(x, null));
+      at = at && parts.every(Boolean) ? parts.reduce<Pt>((p, v) => [p[0] + v![0], p[1] + v![1]], at) : null;
+    } else if (c.name === 'move_to') at = splitTop(c.args).length > 1 ? null : pt2(c.args, null);
+    else if (c.name === 'center') at = [0, 0];
+    else if (/^(next_to|to_edge|to_corner|align_|set_[xyz]$|set_coord|move_|arrange|shift_)/.test(c.name)) at = null;
+  }
+  return at;
+}
+
 /** Defining geometry of a free shape, or null when it isn't one (linked, custom Python, transformed…). */
 export function freeShape(o: SceneObject): Shape | null {
   if (o.link && !standsAlone(o)) return null;
   const c = o.ctor.trim();
   const a = o.args;
+  if (c !== 'VMobject' && RESHAPES.test(o.chain) && (chainCalls(o.chain) ?? []).some((m) => RESHAPE.test(m.name))) return null; // (its arguments aren't its size as drawn)
   if (c === 'Dot' || c === 'SmallDot') {
-    const center = xy(o.pos) ?? pt2(a.point, [0, 0]);
+    const center = xy(o.pos) ?? placedAt(o, pt2(a.point, [0, 0]));
     return center ? { kind: 'point', center: [...center] as Pt } : null;
   }
   if (LINE_LIKE.has(c)) {
@@ -52,32 +74,130 @@ export function freeShape(o: SceneObject): Shape | null {
   if (c === 'Circle') {
     if ((o.stretch ?? [1, 1]).some((v) => v !== 1) || a.arc_center) return null;
     const r = a.radius === undefined ? 1 : evalNumber(a.radius);
-    return r === null ? null : { kind: 'circle', center: xy(o.pos) ?? [0, 0], r: r * (o.scale ?? 1) };
+    const center = xy(o.pos) ?? placedAt(o, [0, 0]);
+    return r === null || !center ? null : { kind: 'circle', center, r: r * (o.scale ?? 1) };
   }
   if (c === 'Rectangle' || c === 'Square') {
     if ((o.scale ?? 1) !== 1 || (o.stretch ?? [1, 1]).some((v) => v !== 1)) return null;
     const square = c === 'Square';
     const w = square ? (a.side_length === undefined ? 2 : evalNumber(a.side_length)) : a.width === undefined ? 4 : evalNumber(a.width);
     const h = square ? w : a.height === undefined ? 2 : evalNumber(a.height);
-    return w === null || h === null ? null : { kind: 'rect', center: xy(o.pos) ?? [0, 0], w, h, angle: o.rotation ?? 0, square };
+    const center = xy(o.pos) ?? placedAt(o, [0, 0]);
+    return w === null || h === null || !center ? null : { kind: 'rect', center, w, h, angle: o.rotation ?? 0, square };
   }
   if (c === 'Polygon') {
     if (o.pos || !identity(o) || !a['*']) return null;
     const vs = splitTop(a['*']).map((s) => pt2(s, null));
     return vs.length >= 3 && vs.every(Boolean) ? { kind: 'polygon', vertices: vs as Pt[] } : null;
   }
+  if (CURVE_ARGS[c]) {
+    if (o.pos || !identity(o)) return null;
+    return curveOf(argSlots(o, CURVE_ARGS[c]));
+  }
   if (c === 'VMobject') {
     if (o.pos || !identity(o)) return null;
+    const drawn = pathSlots(o);
+    if (drawn) return curveOf(drawn);
     const vs = pathCall(o)?.points.map((s) => pt2(s, null));
     return vs && vs.length >= 2 && vs.every(Boolean) ? { kind: 'path', vertices: vs as Pt[], smooth: /set_points_smoothly/.test(o.chain) } : null;
   }
   return null;
 }
 
+type Slot = { src: string; label: string; of?: number; put: (o: SceneObject, text: string) => void };
+type CurveArg = { name: string; label: string; of?: number };
+
+/** Curves given by their points as arguments. */
+const ENDS = (a: string, b: string): CurveArg[] => [{ name: a, label: 'Start' }, { name: b, label: 'End' }];
+const CURVE_ARGS: Record<string, CurveArg[]> = {
+  CubicBezier: [{ name: 'start_anchor', label: 'Start' }, { name: 'start_handle', label: 'Start handle', of: 0 }, { name: 'end_handle', label: 'End handle', of: 3 }, { name: 'end_anchor', label: 'End' }],
+  ArcBetweenPoints: ENDS('start', 'end'),
+  CurvedArrow: ENDS('start_point', 'end_point'),
+  CurvedDoubleArrow: ENDS('start_point', 'end_point'),
+};
+
+function argSlots(o: SceneObject, args: CurveArg[]): Slot[] | null {
+  const star = o.args['*'] === undefined ? [] : splitTop(o.args['*']);
+  const out = args.map(({ name, label, of }, i): Slot | null => {
+    if (i < star.length) return { src: star[i], label, of, put: (x, text) => { const parts = splitTop(x.args['*']); parts[i] = text; x.args['*'] = parts.join(', '); } };
+    return o.args[name] === undefined ? null : { src: o.args[name], label, of, put: (x, text) => void (x.args[name] = text) };
+  });
+  return out.every(Boolean) ? (out as Slot[]) : null;
+}
+
+/** What each method that adds to a path is given: where it goes to (0), or what pulls it, from the last point (-1) or to the next (1). */
+const PATH_CALLS: Record<string, number[][]> = {
+  start_new_path: [[0]], add_line_to: [[0]], add_cubic_bezier_curve_to: [[-1, 1, 0]], add_quadratic_bezier_curve_to: [[1, 0]],
+  add_smooth_curve_to: [[0], [1, 0]], close_path: [[]],
+};
+
+/** The points of a path built call by call: `.start_new_path(a).add_line_to(b)…`; null when it is made another way. */
+function pathSlots(o: SceneObject): Slot[] | null {
+  const calls = chainCalls(o.chain) ?? [];
+  const draws = calls.filter((c) => CHANGES.test(c.name));
+  if (draws.length < 2 || draws[0].name !== 'start_new_path') return null;
+  const out: Slot[] = [];
+  let anchor = -1, anchors = 0;
+  for (const c of draws) {
+    const parts = c.args.trim() ? splitWithSpans(c.args) : [];
+    const roles = PATH_CALLS[c.name]?.find((r) => r.length === parts.length);
+    if (!roles || parts.some((p) => /^\w+\s*=(?!=)/.test(p.text.trim()))) return null;
+    const first = out.length, next = first + roles.indexOf(0), last = anchor;
+    const which = calls.indexOf(c);
+    roles.forEach((role, i) => {
+      if (role === 0) { anchor = first + i; anchors++; }
+      out.push({
+        src: parts[i].text, label: role === 0 ? `Point ${anchors}` : role < 0 ? `Handle leaving ${anchors}` : `Handle reaching ${anchors + 1}`, of: role === 0 ? undefined : role < 0 ? last : next,
+        put: (x, text) => {
+          const call = chainCalls(x.chain)![which];
+          const span = splitWithSpans(call.args)[i];
+          const lead = span.text.length - span.text.trimStart().length;
+          const at = call.argStart + span.start + lead;
+          const was = x.chain;
+          x.chain = was.slice(0, at) + text + was.slice(at + span.text.trim().length);
+          if (x.chain_layout?.join('') === was) { // (each line of calls stays a line)
+            let from = 0;
+            x.chain_layout = x.chain_layout.map((piece) => { const s = from; from += piece.length; return at >= s && at < from ? piece.slice(0, at - s) + text + piece.slice(at - s + span.text.trim().length) : piece; });
+          } else delete x.chain_layout;
+        },
+      });
+    });
+  }
+  return out;
+}
+
+function curveOf(slots: Slot[] | null): Shape | null {
+  const points = slots?.map((s) => ({ pt: pt2(s.src, null), label: s.label, ...(s.of !== undefined ? { of: s.of } : {}) }));
+  return points?.length && points.every((p) => p.pt) ? { kind: 'curve', points: points as CurvePoint[] } : null;
+}
+
+const CHANGES = /^(set_points|add_(?!updater|background)|start_new_path|close_path|append|shift|move_to|scale|rotate|stretch|flip|next_to|to_|align|arrange|apply_|become|match_)/;
+
+/** A drawn path with the handles that make it that curve: `.start_new_path(a).add_cubic_bezier_curve_to(h, h, b)…`. */
+export function withHandles(vertices: Pt[], smooth: boolean): string {
+  const start = `.start_new_path(${fmtPt(vertices[0])})`;
+  if (!smooth) return start + vertices.slice(1).map((v) => `.add_line_to(${fmtPt(v)})`).join('');
+  const n = vertices.length - 1, k = vertices, closed = isClosed(vertices);
+  // the handles leaving each point, as manim places them (smooth through every point): solved by going over them again and again
+  const out: Pt[] = k.slice(0, n).map((p) => [...p] as Pt);
+  for (let pass = 0; pass < 80; pass++) for (let i = 0; i < n; i++) for (const c of [0, 1] as const) {
+    if (closed) out[i][c] = (4 * k[i][c] + 2 * k[i + 1][c] - out[(i + n - 1) % n][c] - out[(i + 1) % n][c]) / 4;
+    else if (n === 1) out[0][c] = (2 * k[0][c] + k[1][c]) / 3;
+    else if (i === 0) out[0][c] = (k[0][c] + 2 * k[1][c] - out[1][c]) / 2;
+    else if (i === n - 1) out[i][c] = (8 * k[i][c] + k[n][c] - 2 * out[i - 1][c]) / 7;
+    else out[i][c] = (4 * k[i][c] + 2 * k[i + 1][c] - out[i - 1][c] - out[i + 1][c]) / 4;
+  }
+  return start + out.map((h, i) => {
+    const next = i + 1 < n ? out[i + 1] : closed ? out[0] : null;
+    const into: Pt = next ? [2 * k[i + 1][0] - next[0], 2 * k[i + 1][1] - next[1]] : [(k[n][0] + h[0]) / 2, (k[n][1] + h[1]) / 2];
+    return `.add_cubic_bezier_curve_to(${[h, into, k[i + 1]].map(fmtPt).join(', ')})`;
+  }).join('');
+}
+
 /** The one call that gives a VMobject its points, `.set_points_smoothly([…])`; null when others change them. */
 function pathCall(o: SceneObject) {
   const calls = chainCalls(o.chain) ?? [];
-  const draws = calls.filter((c) => /^(set_points|add_|start_new_path|close_path|append|shift|move_to|scale|rotate|stretch|flip|next_to|to_|align|arrange|apply_|become|match_)/.test(c.name));
+  const draws = calls.filter((c) => CHANGES.test(c.name));
   if (draws.length !== 1 || !/^set_points_(smoothly|as_corners)$/.test(draws[0].name)) return null;
   const points = parseList(draws[0].args);
   return points ? { call: draws[0], points } : null;
@@ -128,6 +248,12 @@ export function writeShape(o: SceneObject, s: Shape): void {
     case 'polygon':
       a['*'] = s.vertices.map(fmtPt).join(', ');
       return;
+    case 'curve': {
+      const slots = CURVE_ARGS[o.ctor.trim()] ? argSlots(o, CURVE_ARGS[o.ctor.trim()]) : pathSlots(o);
+      const was = curveOf(slots);
+      if (was?.kind === 'curve') was.points.forEach((p, i) => { if (dist(p.pt, s.points[i].pt) > 1e-6) slots![i].put(o, fmtPt(s.points[i].pt)); });
+      return;
+    }
     case 'path': {
       const { call } = pathCall(o)!;
       o.chain = o.chain.slice(0, call.at) + pathCode(s.vertices, s.smooth) + o.chain.slice(call.end);
@@ -140,6 +266,7 @@ export interface Handle {
   id: string; // "start", "end", "r", "v0"…, "c0"… (rect corners)
   pt: Pt;
   title: string;
+  from?: Pt; // the point it pulls the curve at
 }
 
 const rot = (p: Pt, deg: number): Pt => {
@@ -156,6 +283,7 @@ export function handlesOf(s: Shape): Handle[] {
     case 'line': return [{ id: 'start', pt: s.start, title: 'Start point' }, { id: 'end', pt: s.end, title: 'End point' }];
     case 'circle': return [{ id: 'r', pt: [s.center[0] + s.r, s.center[1]], title: `Radius ${fmtNum(s.r)}` }];
     case 'rect': return CORNERS.map(([sx, sy], i) => ({ id: `c${i}`, pt: add(s.center, rot([(sx * s.w) / 2, (sy * s.h) / 2], s.angle)), title: 'Corner (opposite corner stays)' }));
+    case 'curve': return s.points.map((p, i) => ({ id: `v${i}`, pt: p.pt, title: p.label, ...(p.of !== undefined && s.points[p.of] ? { from: s.points[p.of].pt } : {}) }));
     case 'path': return (isClosed(s.vertices) ? s.vertices.slice(0, -1) : s.vertices).map((v, i) => ({ id: `v${i}`, pt: v, title: `Point ${i + 1} (Alt-click to remove)` }));
     case 'polygon': return s.vertices.map((v, i) => ({ id: `v${i}`, pt: v, title: `Vertex ${i + 1} (Alt-click to remove)` }));
   }
@@ -176,6 +304,10 @@ export function dragHandle(s: Shape, id: string, p: Pt): Shape {
       return { ...s, w, h, center: add(opp, half) };
     }
     case 'polygon': return { ...s, vertices: s.vertices.map((v, k) => (`v${k}` === id ? p : v)) };
+    case 'curve': { // (a point takes the handles at it along)
+      const at = Number(id.slice(1)), by = sub(p, s.points[at].pt);
+      return { ...s, points: s.points.map((q, k) => (k === at ? { ...q, pt: p } : q.of === at ? { ...q, pt: add(q.pt, by) } : q)) };
+    }
     case 'path': {
       const last = s.vertices.length - 1;
       return { ...s, vertices: s.vertices.map((v, k) => (`v${k}` === id || (id === 'v0' && k === last && isClosed(s.vertices)) ? p : v)) };
@@ -197,6 +329,7 @@ export function bakeTransform(s: Shape, t: { move?: Pt; scale?: number; stretch?
   switch (s.kind) {
     case 'point': return t.move ? { ...s, center: map(s.center) } : null; // a dot's scale/rotation are style, not geometry
     case 'line': return { ...s, start: map(s.start), end: map(s.end) };
+    case 'curve': return { ...s, points: s.points.map((q) => ({ ...q, pt: map(q.pt) })) };
     case 'polygon': case 'path': return { ...s, vertices: s.vertices.map(map) };
     case 'circle':
       if (t.stretch || t.rotate) return null;
@@ -220,8 +353,9 @@ export function shapeCenter(s: Shape): Pt {
   switch (s.kind) {
     case 'point': case 'circle': case 'rect': return s.center;
     case 'line': return [(s.start[0] + s.end[0]) / 2, (s.start[1] + s.end[1]) / 2];
-    case 'polygon': case 'path': {
-      const xs = s.vertices.map((v) => v[0]), ys = s.vertices.map((v) => v[1]);
+    case 'polygon': case 'path': case 'curve': {
+      const vs = s.kind === 'curve' ? s.points.filter((q) => q.of === undefined).map((q) => q.pt) : s.vertices;
+      const xs = vs.map((v) => v[0]), ys = vs.map((v) => v[1]);
       return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
     }
   }

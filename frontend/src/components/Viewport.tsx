@@ -11,8 +11,9 @@ import {
   clearRange, playbackAt, playRange, setRangePoint, workArea,
   frameSnap, getState, previewEdit, previewTransform, requestFrame, selectedObjectIds, selectObjects, sequenceEnd, setPlaying, setPreviewWidth, setState,
   timecode, toast, toggleObjectSelection, type Center, type TransformDelta, useStore,
-  selectClips,
+  selectClips, updateDoc,
 } from '../store';
+import { arrangedIn, rearrange, type Arranged } from '../arrange';
 import type { ObjInfo, Pt, SceneDoc, SceneObject, Tool } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
 
@@ -28,7 +29,12 @@ interface Drag {
   box: Box;
   delta: TransformDelta;
   moved: boolean;
+  guides?: Guide[]; // what it lines up with, there
+  arranged?: Arranged; // it is a member of a row, a column or a grid: a drag changes its place in it
 }
+
+/** A line two things share: at x (or y), from one end of it to the other. */
+interface Guide { axis: 0 | 1; at: number; from: number; to: number }
 
 /** Dragging a defining handle (endpoint, vertex, radius, interval bound…) or a constructed object. */
 interface GeoDrag {
@@ -439,10 +445,44 @@ export function Viewport() {
       setGeoDrag({ id: info.id, handle: 'move', start: localPoint(e, svg), moved: false, last: localPoint(e, svg) });
       return;
     }
-    setDrag({ id: info.id, handle, start: localPoint(e, svg), center: info.z ? [center[0], center[1], info.z] : center, box: b, delta: {}, moved: false });
+    setDrag({ id: info.id, handle, start: localPoint(e, svg), center: info.z ? [center[0], center[1], info.z] : center, box: b, delta: {}, moved: false,
+      arranged: handle === 'move' && !getState().record && !view ? arrangedIn(info.id) : undefined });
   };
 
-  const computeDelta = (d: Drag, p: [number, number], shift: boolean): TransformDelta => {
+  /** Where a drag lines up with the edges or the centre of something else (or of the frame), when it is close to it. */
+  const lineUp = (d: Drag, by: Pt, shift: boolean): TransformDelta | null => {
+    const tol = 6 * unit;
+    if (shift) by = Math.abs(by[0]) > Math.abs(by[1]) ? [by[0], 0] : [0, by[1]];
+    const holds = objOf(d.id)?.name;
+    const others: Box[] = visible.filter((o) => o.id !== d.id && !selIds.includes(o.id) && !(holds && new RegExp(`\\b${holds}\\b`).test(Object.values(objOf(o.id)?.args ?? {}).join(' ')))).slice(0, 60).flatMap((o) => (o.box ? [o.box] : []));
+    const frameBox: Box = [cam.center[0] - cam.width / 2, cam.center[1] - cam.height / 2, cam.center[0] + cam.width / 2, cam.center[1] + cam.height / 2];
+    const at = d.box, out: [number, number] = [...by], hit: (number | null)[] = [null, null];
+    for (const axis of [0, 1] as const) {
+      if (shift && !by[axis]) continue;
+      const mine = [at[axis], (at[axis] + at[axis + 2]) / 2, at[axis + 2]].map((v) => v + by[axis]);
+      let best = tol;
+      const see = (line: number, which: number[]) => {
+        for (const i of which) if (Math.abs(line - mine[i]) < best) { best = Math.abs(line - mine[i]); hit[axis] = line; out[axis] = by[axis] + line - mine[i]; }
+      };
+      see((frameBox[axis] + frameBox[axis + 2]) / 2, [1]);
+      for (const b of others) { see((b[axis] + b[axis + 2]) / 2, [1]); see(b[axis], [0, 2]); see(b[axis + 2], [0, 2]); }
+    }
+    if (hit[0] === null && hit[1] === null) return null;
+    const c = snapPt([d.center[0] + by[0], d.center[1] + by[1]]);
+    const to = ([0, 1] as const).map((i) => (hit[i] !== null ? out[i] : shift && !by[i] ? 0 : c[i] - d.center[i])) as Pt;
+    const now: Box = [at[0] + to[0], at[1] + to[1], at[2] + to[0], at[3] + to[1]];
+    d.guides = ([0, 1] as const).flatMap((axis): Guide[] => {
+      const line = hit[axis];
+      if (line === null) return [];
+      const cross = axis ? 0 : 1;
+      const on = [...others, frameBox].filter((b, i) => (i === others.length ? Math.abs((b[axis] + b[axis + 2]) / 2 - line) < 1e-6 : [b[axis], b[axis + 2], (b[axis] + b[axis + 2]) / 2].some((v) => Math.abs(v - line) < 1e-6)));
+      return [{ axis, at: line, from: Math.min(now[cross], ...on.map((b) => b[cross])), to: Math.max(now[cross + 2], ...on.map((b) => b[cross + 2])) }];
+    });
+    return { move: to, exact: true };
+  };
+
+  const computeDelta = (d: Drag, p: [number, number], shift: boolean, free = false): TransformDelta => {
+    d.guides = undefined;
     const [cx, cy, cz = 0] = d.center;
     if (d.handle === 'move' && view) {
       // along the level it is on; with Shift (or when that is seen edge-on) up and down
@@ -455,6 +495,8 @@ export function Viewport() {
       return { move: [to[0] - cx, to[1] - cy] };
     }
     if (d.handle === 'move') {
+      const near = !d.arranged && !free ? lineUp(d, [p[0] - d.start[0], p[1] - d.start[1]], shift) : null;
+      if (near) return near;
       let dx = p[0] - d.start[0], dy = p[1] - d.start[1];
       if (shift) {
         if (Math.abs(dx) > Math.abs(dy)) dy = 0;
@@ -633,13 +675,13 @@ export function Viewport() {
   };
 
   /** Handles shown for the selected object: its defining parameters or its construction's inputs. */
-  const geoHandles = (o: SceneObject | undefined, info: ObjInfo | undefined): { id: string; pt: Pt; title: string; kind: 'geo' | 'src' | 'bound' }[] => {
+  const geoHandles = (o: SceneObject | undefined, info: ObjInfo | undefined): { id: string; pt: Pt; title: string; from?: Pt; kind: 'geo' | 'src' | 'bound' }[] => {
     if (!o || !info || view) return []; // (their places are those seen from the front)
     if (!o.link || standsAlone(o)) {
       const shape = freeShape(o);
       if (!shape || shape.kind === 'point') return [];
       const off = frameOffset(shape, info);
-      return handlesOf(shape).map((h) => ({ ...h, pt: [h.pt[0] + off[0], h.pt[1] + off[1]] as Pt, kind: 'geo' as const }));
+      return handlesOf(shape).map((h) => ({ ...h, pt: [h.pt[0] + off[0], h.pt[1] + off[1]] as Pt, from: h.from && ([h.from[0] + off[0], h.from[1] + off[1]] as Pt), kind: 'geo' as const }));
     }
     const l = o.link;
     const out: { id: string; pt: Pt; title: string; kind: 'geo' | 'src' | 'bound' }[] = [];
@@ -761,13 +803,15 @@ export function Viewport() {
       setHeld(over ? null : madeAt(p)?.name ?? null);
       return setHover(over?.id ?? null);
     }
-    const delta = computeDelta(drag, p, e.shiftKey);
+    const next = { ...drag };
+    const delta = computeDelta(next, p, e.shiftKey, e.altKey);
     const moved = drag.moved || Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) > 0.03;
     if (moved && JSON.stringify(delta) !== JSON.stringify(drag.delta)) {
       if (drag.part) previewPart(drag.id, drag.part, delta);
+      else if (drag.arranged) previewEdit((d) => void rearrange(d, drag.arranged!, delta.move ?? [0, 0]));
       else previewTransform(drag.id, delta, drag.center);
     }
-    setDrag({ ...drag, delta, moved });
+    setDrag({ ...drag, delta, moved, guides: next.guides });
   };
 
   const onUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -807,7 +851,12 @@ export function Viewport() {
       setGeoDrag(null);
     }
     if (drag?.moved && drag.part) commitPart(drag.id, drag.part, drag.delta, drag.center);
-    else if (drag?.moved) commitTransform(drag.id, drag.delta, drag.center);
+    else if (drag?.moved && drag.arranged) {
+      setState({ previewDoc: null });
+      const { arranged, delta } = drag;
+      if (!rearrange(structuredClone(getState().doc), arranged, delta.move ?? [0, 0])) toast(`${objOf(drag.id)?.name} is arranged by ${arranged.by}: drag it past another to change places, or along the row to change the gaps`);
+      else updateDoc((d) => void rearrange(d, arranged, delta.move ?? [0, 0]));
+    } else if (drag?.moved) commitTransform(drag.id, drag.delta, drag.center);
     else if (drag) {
       setState({ previewDoc: null });
       if (deeperRef.current) goInto(localPoint(e, e.currentTarget));
@@ -1013,11 +1062,24 @@ export function Viewport() {
                   </g>
                 );
               }
+              if (h.from) {
+                const [fx, fy] = toPx(...h.from);
+                return (
+                  <g key={h.id}>
+                    <line className="pull" x1={fx} y1={fy} x2={x} y2={y} />
+                    <rect x={x - 4.5} y={y - 4.5} width={9} height={9} transform={`rotate(45 ${x} ${y})`} className="geo-handle pull-handle" onPointerDown={(e) => startHandleDrag(e, selInfo!.id, h.id)}><title>{h.title}</title></rect>
+                  </g>
+                );
+              }
               return (
                 <circle key={h.id} cx={x} cy={y} r={6} className={`geo-handle ${h.kind}`} onPointerDown={(e) => startHandleDrag(e, selInfo!.id, h.id)}>
                   <title>{h.title}</title>
                 </circle>
               );
+            })}
+            {drag?.moved && drag.guides?.map((g) => {
+              const [x0, y0] = g.axis ? toPx(g.from, g.at) : toPx(g.at, g.to), [x1, y1] = g.axis ? toPx(g.to, g.at) : toPx(g.at, g.from);
+              return <line key={g.axis} className="guide" x1={x0} y1={y0} x2={x1} y2={y1} />;
             })}
             {drag?.moved && (
               <text className="coord" x={toPx(dragBox(drag)[2], 0)[0] + 10} y={toPx(0, dragBox(drag)[3])[1] - 10}>
@@ -1074,10 +1136,11 @@ function frameOffset(shape: Shape, info: ObjInfo): Pt {
   if (g?.kind === 'line') c = [(g.start[0] + g.end[0]) / 2, (g.start[1] + g.end[1]) / 2];
   else if (g?.kind === 'circle') c = g.center;
   else if (info.box) c = [(info.box[0] + info.box[2]) / 2, (info.box[1] + info.box[3]) / 2];
-  if (shape.kind === 'path') { // (a curve’s box isn’t its points’: where it starts says how far it has moved)
+  if (shape.kind === 'path' || shape.kind === 'curve') { // (a curve’s box isn’t its points’: where it starts says how far it has moved)
     const at = info.path?.[0];
     if (!at) return [0, 0];
-    const by: Pt = [at[0] - shape.vertices[0][0], at[1] - shape.vertices[0][1]];
+    const first = shape.kind === 'curve' ? shape.points[0].pt : shape.vertices[0];
+    const by: Pt = [at[0] - first[0], at[1] - first[1]];
     return Math.hypot(...by) < 0.02 ? [0, 0] : by;
   }
   if (!c || shape.kind === 'line' && g?.kind !== 'line') return [0, 0];

@@ -5,7 +5,8 @@ import { actionsFor, couplings, type Action } from '../actions';
 import { api } from '../api';
 import { dependentsOf, describeLink, placeholders, EXPR_FIELDS, EXPR_LABELS, FOLLOW_KINDS, geoType, isFollow, linkState, literal, SOURCE_FIELDS, STANDALONE_KINDS } from '../construct';
 import { countMeets } from '../intersect';
-import { fmtPt, freeShape, isClosed, writeShape, type Shape } from '../geometry';
+import { closing } from '../pyparse';
+import { fmtPt, freeShape, isClosed, pathCode, withHandles, writeShape, type Shape } from '../geometry';
 import {
   addStep, animateParam, docLayout, coupleObjects, createParam, detachObjects, getState, params, recheckLatex, selectClips, selectObjects, setLink, setParamValue, setState,
   timecode, toast, uncoupleObjects, updateDoc, useStore,
@@ -490,6 +491,17 @@ export function GeometrySection({ obj }: { obj: SceneObject }) {
           </div>
         </>
       )}
+      {shape.kind === 'curve' && shape.points.map((q, i) => pt(q.label, q.pt, (p) => write({ ...shape, points: shape.points.map((x, k) => (k === i ? { ...x, pt: p } : x)) }, `v${i}`), `v${i}`))}
+      {shape.kind === 'path' && (
+        <button className="ghost small" title="Every stretch gets handles that bend it, as in a drawing program: .add_cubic_bezier_curve_to(…)" onClick={() => updateDoc((d) => {
+          const o = d.objects.find((x) => x.id === obj.id)!;
+          const code = withHandles(shape.vertices, shape.smooth);
+          o.chain = o.chain.replace(pathCode(shape.vertices, shape.smooth), () => code);
+          const call = /\.set_points_(?:smoothly|as_corners)\(/.exec(o.chain); // (written another way: found in the code)
+          if (call) { const end = closing(o.chain, call.index + call[0].length - 1); o.chain = o.chain.slice(0, call.index) + code + o.chain.slice(end + 1); }
+          o.chain_layout = [o.chain];
+        })}>Give it handles</button>
+      )}
       {shape.kind === 'path' && <PathFields shape={shape} write={write} pt={pt} />}
       {shape.kind === 'polygon' && (
         <>
@@ -503,7 +515,7 @@ export function GeometrySection({ obj }: { obj: SceneObject }) {
           </div>
         </>
       )}
-      <p className="muted small">Drag the round handles on the canvas, or type exact values here. Python: <code>{shape.kind === 'line' ? `start=${fmtPt(shape.start)}` : shape.kind === 'polygon' ? 'Polygon(*vertices)' : shape.kind === 'path' ? `.${shape.smooth ? 'set_points_smoothly' : 'set_points_as_corners'}([…])` : shape.kind === 'circle' ? `radius=${Math.round(shape.r * 1000) / 1000}` : 'width/height'}</code></p>
+      <p className="muted small">Drag the round handles on the canvas, or type exact values here. Python: <code>{shape.kind === 'line' ? `start=${fmtPt(shape.start)}` : shape.kind === 'polygon' ? 'Polygon(*vertices)' : shape.kind === 'curve' ? 'the points as written' : shape.kind === 'path' ? `.${shape.smooth ? 'set_points_smoothly' : 'set_points_as_corners'}([…])` : shape.kind === 'circle' ? `radius=${Math.round(shape.r * 1000) / 1000}` : 'width/height'}</code></p>
     </section>
   );
 }

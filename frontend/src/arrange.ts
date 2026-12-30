@@ -4,6 +4,7 @@
 
 import { arrangerOf, membersOf, ownsPosition, renameRefs, sortByDependencies, wouldCycle } from './construct';
 import { chainCalls } from './keyframes';
+import { evalNumber, parseArgs } from './pyparse';
 import { readLook } from './look';
 import { addShape, getState, moveObjects, selectObjects, toast, updateDoc, type Center } from './store';
 import { newAnim, renameInTimeline, stepTargets } from './timeline';
@@ -128,6 +129,71 @@ export function arrange(ids: string[], how: Layout) {
   const box = all.reduce<Box | null>((b, p) => (b ? [Math.min(b[0], p.box[0]), Math.min(b[1], p.box[1]), Math.max(b[2], p.box[2]), Math.max(b[3], p.box[3])] : p.box), null);
   const c: [number, number] = box ? [Math.round((box[0] + box[2]) * 10) / 20, Math.round((box[1] + box[3]) * 10) / 20] : [0, 0];
   group(ids, call, c[0] || c[1] ? c : null);
+}
+
+/** A member of a row, a column or a grid being dragged: where all of them were when it began. */
+export interface Arranged { group: string; by: string; id: string; members: { id: string; name: string; box: Box }[]; scale: number }
+
+export function arrangedIn(id: string): Arranged | undefined {
+  const { doc } = getState();
+  const o = doc.objects.find((x) => x.id === id);
+  const g = o && arrangerOf(o, doc);
+  const members = g && membersOf(g, doc);
+  const boxes = members?.map((m) => ({ id: m.id, name: m.name, box: infoOf(m.id)?.box as Box }));
+  return g && boxes?.every((m) => m.box) ? { group: g.id, by: g.name, id, members: boxes, scale: g.scale ?? 1 } : undefined;
+}
+
+const DIRECTIONS: Record<string, [0 | 1, 1 | -1]> = { RIGHT: [0, 1], LEFT: [0, -1], DOWN: [1, -1], UP: [1, 1] };
+
+/**
+ * Drag a member of `VGroup(a, b, c).arrange(RIGHT, buff=0.5)`: past another it takes its place in the list; along the
+ * row without passing one, the gap changes. In a grid it changes places with the one it is dropped on. Says whether
+ * anything changed.
+ */
+export function rearrange(d: SceneDoc, a: Arranged, by: [number, number]): boolean {
+  const g = d.objects.find((o) => o.id === a.group);
+  const call = g && (chainCalls(g.chain) ?? []).filter((c) => c.name === 'arrange' || c.name === 'arrange_in_grid').pop();
+  const at = a.members.findIndex((m) => m.id === a.id);
+  if (!g || !call || at < 0) return false;
+  const middle = (b: Box, i: 0 | 1) => (b[i] + b[i + 2]) / 2;
+  const box = a.members[at].box;
+  const now: Box = [box[0] + by[0], box[1] + by[1], box[2] + by[0], box[3] + by[1]];
+  const order = (names: string[]) => {
+    if (names.every((n, i) => n === a.members[i].name)) return false;
+    g.args['*'] = names.join(', ');
+    return true;
+  };
+  const names = a.members.map((m) => m.name);
+  if (call.name === 'arrange_in_grid') {
+    const c = [middle(now, 0), middle(now, 1)];
+    const over = a.members.findIndex((m, i) => i !== at && c[0] > m.box[0] && c[0] < m.box[2] && c[1] > m.box[1] && c[1] < m.box[3]);
+    if (over < 0) return false;
+    [names[at], names[over]] = [names[over], names[at]];
+    return order(names);
+  }
+  const { pos, kw } = parseArgs(call.args);
+  const args = { pos, kw: Object.fromEntries(kw) as Record<string, string | undefined> };
+  const buffWas = evalNumber(args.pos[1] ?? args.kw.buff ?? '0.25');
+  const [axis, sign] = DIRECTIONS[(args.pos[0] ?? args.kw.direction ?? 'RIGHT').trim()] ?? [0, 0];
+  if (!sign) return false; // (arranged along a slant)
+  const place = (b: Box) => middle(b, axis) * sign;
+  const rest = a.members.filter((_, i) => i !== at);
+  const to = rest.filter((m) => place(m.box) < place(now)).length;
+  if (to !== at) return order([...rest.slice(0, to), a.members[at], ...rest.slice(to)].map((m) => m.name));
+  // the gap to the one before it (the first: to the one after)
+  const other = a.members[at ? at - 1 : 1]?.box;
+  if (!other) return false;
+  const low = (b: Box) => (sign > 0 ? b[axis] : -b[axis + 2]), high = (b: Box) => (sign > 0 ? b[axis + 2] : -b[axis]);
+  const gap = Math.max(0, Math.round(((at ? low(now) - high(other) : low(other) - high(now)) / a.scale) * 20) / 20);
+  const src = String(gap);
+  if (args.pos.length > 1) args.pos[1] = src;
+  else args.kw.buff = src;
+  if (buffWas === gap) return false;
+  const text = [...args.pos, ...Object.entries(args.kw).map(([k, v]) => `${k}=${v}`)].join(', ');
+  const was = g.chain;
+  g.chain = was.slice(0, call.argStart) + text + was.slice(call.argEnd);
+  if (g.chain_layout) g.chain_layout = [g.chain];
+  return true;
 }
 
 // ---------------------------------------------------------------------------- next to
