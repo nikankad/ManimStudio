@@ -161,6 +161,15 @@ def _first_line(node: ast.AST) -> int:
     return min([node.lineno] + [d.lineno for d in decorators])
 
 
+def _object_name(node: ast.AST) -> str | None:
+    """The name an object is kept under: ``square``, or ``self.square``."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+        return f"self.{node.attr}"
+    return None
+
+
 def _numeric(node: ast.AST) -> float | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
         return float(node.value)
@@ -451,12 +460,20 @@ class _Importer:
         while isinstance(base, (ast.Attribute, ast.Subscript)):
             base = base.value
         camera = ast.unparse(root) == "self.camera.frame"
-        if not camera and isinstance(base, ast.Name) and base.id == "self":
+        if not camera and isinstance(base, ast.Name) and base.id == "self" and not self.kept_on_self(root):
             return None  # the scene's own methods are statements of their own (play, wait, add…)
         if any(c.func.attr == "animate" for c in calls):  # type: ignore[union-attr]
             return None
         chain = "".join(f".{c.func.attr}({self.call_args(c)})" for c in calls)  # type: ignore[union-attr]
         return {"id": _id("s"), "kind": "apply", "target": self.s.seg(root), "chain": chain}
+
+    def kept_on_self(self, node: ast.AST) -> bool:
+        """``self.axes``, ``self.axes[0]``, ``self.axes.x_axis``: an object the scene keeps as an attribute, or a part."""
+        while isinstance(node, (ast.Attribute, ast.Subscript)):
+            if _object_name(node) in self.known:
+                return True
+            node = node.value
+        return False
 
     def assignment(self, stmt: ast.stmt) -> dict | None:
         """``k = 2``, ``a, b = f()``, ``x += 1``, ``obj.color = RED``, ``row = make_row(3)``: a value given a name (or
@@ -618,10 +635,10 @@ class _Importer:
 
     def object_def(self, stmt: ast.stmt) -> tuple[dict, type | None] | None:
         """``name = Ctor(...)`` (optionally followed by method calls on it) of a name not used before."""
-        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1):
             return None
-        name = stmt.targets[0].id
-        if name in self.known or name in construct.RESERVED_NAMES or not isinstance(stmt.value, ast.Call):
+        name = _object_name(stmt.targets[0])
+        if name is None or name in self.known or name in construct.RESERVED_NAMES or not isinstance(stmt.value, ast.Call):
             return None
         calls: list[ast.Call] = []
         cur: ast.AST = stmt.value
@@ -646,12 +663,26 @@ class _Importer:
         _keep_positional(obj, given, values)
         return obj, cls
 
+    def object_row(self, stmt: ast.stmt) -> list[tuple[dict, type | None]] | None:
+        """``a, b = Dot(), Square()``: an object for each."""
+        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], (ast.Tuple, ast.List))
+                and isinstance(stmt.value, (ast.Tuple, ast.List)) and len(stmt.targets[0].elts) == len(stmt.value.elts) > 1):
+            return None
+        made = [self.object_def(ast.copy_location(ast.Assign(targets=[t], value=v), v)) for t, v in zip(stmt.targets[0].elts, stmt.value.elts)]
+        names = [m[0]["name"] for m in made if m]
+        if None in made or len(set(names)) < len(made) or codegen.names_in(self.s.seg(stmt.value)) & set(names):
+            return None  # (one built from another of them would be made after it)
+        row = _id("r")
+        for m in made:
+            m[0]["row"] = row
+        return made  # type: ignore[return-value]
+
     def setup_calls(self, name: str, cls: type | None, stmt: ast.stmt) -> list[ast.Call] | None:
         """``name.a(...).b(...)`` as a statement, where every method returns the object (part of its setup)."""
         if cls is None or not isinstance(stmt, ast.Expr):
             return None
         mc = _method_calls(stmt.value)
-        if mc is None or not (isinstance(mc[0], ast.Name) and mc[0].id == name):
+        if mc is None or _object_name(mc[0]) != name:
             return None
         if any(c.func.attr not in _chainable(cls) for c in mc[1]):  # type: ignore[union-attr]
             return None
@@ -738,7 +769,14 @@ class _Importer:
             if hit is not None:
                 kind, elem, n = hit
                 eol = self.s.comment_after(body[i + n - 1])
-                if kind == "object":
+                if kind == "row":
+                    gap = self.gap
+                    for k, o in enumerate(elem):
+                        self.gap = gap and k == 0
+                        self.add_object(o, comment if k == 0 else "", eol if k == len(elem) - 1 else "")
+                        self.known[o["name"]] = self.cls_of(o["ctor"]) or self.ctor_class(_expr(o["ctor"]))[1]
+                    self.gap = gap
+                elif kind == "object":
                     self.add_object(elem, comment, eol)
                     self.known[elem["name"]] = self.cls_of(elem["ctor"]) or self.ctor_class(_expr(elem["ctor"]))[1]
                 elif kind == "step":
@@ -748,6 +786,31 @@ class _Importer:
                     self.reused_steps.add(elem["id"])
                 prev_end = body[i + n - 1].end_lineno or body[i + n - 1].lineno
                 i += n
+                continue
+            row = self.object_row(stmt)
+            if row is not None:
+                j, k = i + 1, 0
+                runs_of: list[list[list[ast.Call]]] = [[] for _ in row]
+                while j < len(body) and not self.s.comments_above(body[j].lineno, body[j - 1].end_lineno or 0)[1]:
+                    at = next((m for m in range(k, len(row)) if self.setup_calls(row[m][0]["name"], row[m][1], body[j]) is not None), None)
+                    if at is None or self.s.comment_after(body[j - 1]):
+                        break
+                    k = at
+                    runs_of[k].append(self.setup_calls(row[k][0]["name"], row[k][1], body[j]))  # type: ignore[arg-type]
+                    j += 1
+                for (obj, cls), runs in zip(row, runs_of):
+                    pieces = ["".join(f".{c.func.attr}({self.call_args(c)})" for c in calls) for calls in self.transform_fields(obj, runs)]  # type: ignore[union-attr]
+                    if obj["chain"] or len(pieces) > 1:
+                        obj["chain_layout"] = [obj["chain"], *pieces]
+                    obj["chain"] += "".join(pieces)
+                    first_one = obj is row[0][0]
+                    gap, self.gap = self.gap, self.gap and first_one
+                    self.add_object(obj, comment if first_one else "", self.s.comment_after(body[j - 1]) if obj is row[-1][0] else "")
+                    self.gap = gap
+                    self.known[obj["name"]] = cls
+                row[0][0]["_src"] = self.s.verbatim(stmt, body[j - 1])
+                prev_end = body[j - 1].end_lineno or body[j - 1].lineno
+                i = j
                 continue
             made = self.object_def(stmt)
             if made is not None:
@@ -802,11 +865,14 @@ def _keep_written(doc: dict, plan: construct.Plan) -> None:
     """Where codegen would write an element differently from the code (its own line breaks, spacing, quotes), keep
     the code's text: codegen writes it as it was for as long as the element is unchanged."""
     skip = plan.invalid_anims
+    rows = {run[0]["id"]: run for group in codegen.placement_groups(doc).values() for run in codegen.object_rows(group, plan) if len(run) > 1}
     for elem in [*doc["objects"], *doc["timeline"]]:
         if "_src" not in elem:
             continue
         src = elem.pop("_src")
-        if "kind" in elem:
+        if elem["id"] in rows:
+            lines = codegen.row_lines(rows[elem["id"]], plan)
+        elif "kind" in elem:
             lines = [text for text, _ in codegen.statement(elem, doc, plan, False, skip)]
         else:
             lines = codegen.object_lines(elem, plan)
@@ -923,7 +989,9 @@ def _base_blocks(base: dict) -> tuple[dict[str, list[tuple[str, dict, list[str]]
         def flush() -> None:
             for ref, texts in groups:
                 elem = objects.get(ref[1]) if ref and ref[0] == "object" else steps.get(ref[1]) if ref and ref[0] == "step" else None
-                if ref is not None and elem is not None:
+                if ref is not None and elem is not None and ref[0] == "object" and ref[1] in gen.rows:
+                    out.setdefault(texts[0], []).append(("row", [objects[o] for o in gen.rows[ref[1]]], texts))  # type: ignore[arg-type]
+                elif ref is not None and elem is not None:
                     out.setdefault(texts[0], []).append(("object" if ref[0] == "object" else "step", elem, texts))
             groups.clear()
 

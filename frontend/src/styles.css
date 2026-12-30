@@ -853,6 +853,9 @@ button.lib-item { text-align: left; font-size: 11px; overflow: hidden; text-over
 .part-trail button { padding: 1px 4px; }
 .part-trail b { color: var(--accent); }
 .part-box { fill: rgba(240, 172, 95, 0.12); stroke: var(--warn); stroke-width: 1.5; pointer-events: none; }
+.made-name { fill: var(--warn); font: 11px var(--mono, monospace); }
+.value-items { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.value-item { border-left: 2px solid var(--line); padding-left: 6px; min-width: 0; }
 .part-box.chosen { stroke-dasharray: 4 3; fill: none; }
 .motion-card { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px 4px; margin: 4px 0; background: rgba(255, 255, 255, 0.02); min-width: 0; }
 .motion-card > code { display: block; overflow-wrap: anywhere; color: var(--muted); }
@@ -863,6 +866,7 @@ button.lib-item { text-align: left; font-size: 11px; overflow: hidden; text-over
 .each-card .nowrap { white-space: nowrap; }
 .each-card .num { width: 34px; flex: none; }
 .each-card > .made-card { margin-top: 0; }
+.each-card .call-head { flex-wrap: wrap; }
 .arrange .seg { flex: 1; min-width: 0; }
 .arrange .seg button { flex: 1 1 0; min-width: 0; }
 .arrange .seg.icons button { font-size: 14px; line-height: 1.2; color: var(--text); }

@@ -40,6 +40,11 @@ export function splitTop(src: string, sep = ','): string[] {
   return out.filter((x, i, a) => x !== '' || i < a.length - 1);
 }
 
+/** A name of code: `square`, or `self.square`, an object the scene keeps as an attribute. */
+export const NAME = /^(self\.)?[A-Za-z_]\w*$/;
+/** Every name in code (strings taken out first). */
+export const wordsOf = (src: string): string[] => src.match(/\bself\.[A-Za-z_]\w*|[A-Za-z_]\w*/g) ?? [];
+
 /**
  * Replace whole-word identifiers outside string literals (renaming `A` must not touch `Text("A")`
  * or `r"\theta"`). `names` maps old identifiers to new ones.
@@ -71,6 +76,12 @@ export function renameIdentifiers(src: string, names: Map<string, string>): stri
     if (num) {
       out += num[0];
       i += num[0].length;
+      continue;
+    }
+    const own = src.startsWith('self.', i) && !/[\w.]/.test(src[i - 1] ?? ' ') ? /^self\.[A-Za-z_]\w*/.exec(src.slice(i)) : null;
+    if (own && names.has(own[0])) {
+      out += names.get(own[0]);
+      i += own[0].length;
       continue;
     }
     const m = /^[A-Za-z_]\w*/.exec(src.slice(i));

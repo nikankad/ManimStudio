@@ -352,6 +352,7 @@ export interface RunResult {
   // when manim runs each animation; curve: its progress over that time; from / to: its object then (measuring run, top-level)
   anims: { id: string; start: number; end: number; curve?: number[]; from?: ObjState; to?: ObjState }[];
   objects: ObjInfo[];
+  made?: { name: string; step: string; box: [number, number, number, number] }[]; // shapes on screen that a variable holds (dots[0]), and the step that made them
   camera: { center: [number, number]; width: number; height: number; view?: View3D } | null;
   plays: number;
   image: string | null;

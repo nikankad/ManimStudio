@@ -8,7 +8,8 @@ import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, lay
 import { ratePath } from './rates';
 import { CodeArea } from './CodeArea';
 import { animLabel, markerWhere, stepLabel } from './Timeline';
-import { evalNumber, formatChain, parseChain } from '../pyparse';
+import { evalNumber, formatChain, NAME, parseChain, splitTop } from '../pyparse';
+import { ValueEditor } from './Value';
 import { readLook, readTilt, writeLook, writeTilt, type LookKey, type Styled, type Tilt } from '../look';
 import { useParts } from '../parts';
 import type { Anim, Args, Marker, Param, SceneDoc, SceneObject, Signature, Step } from '../types';
@@ -223,7 +224,7 @@ function ObjectInspector({ obj }: { obj: SceneObject }) {
 
   const commitName = (v: string) => {
     if (v === obj.name) return;
-    if (!/^[A-Za-z_]\w*$/.test(v)) return toast('Name must be a valid Python identifier');
+    if (!NAME.test(v)) return toast('Name must be a valid Python identifier');
     if (objects.some((o) => o.name === v)) return toast(`"${v}" is already used`);
     renameObject(obj.id, v);
   };
@@ -631,6 +632,22 @@ function ApplySection({ step }: { step: Step }) {
   );
 }
 
+/** The names a value is given to: `a, b = …`. */
+const targetNames = (target = '') => { const t = splitTop(target.replace(/^\((.*)\)$/s, '$1')); return t.length > 1 ? t : undefined; };
+
+/** Where the variable a clip plays was given its animation: `move = dot.animate.shift(UP)`, then `self.play(move)`. */
+function MadeEarlier({ src }: { src: string }) {
+  const name = src.trim().replace(/^\*/, '');
+  const step = useStore((s) => (NAME.test(name) ? s.doc.timeline.filter((x) => x.kind === 'assign' && x.target?.trim() === name).pop() : undefined));
+  if (!step) return null;
+  return (
+    <>
+      <p className="muted small"><code>{name}</code> is made earlier: <button className="ghost small mono" onClick={() => selectClips([step.id])}>{name} = …</button> Its settings:</p>
+      <ValueEditor value={step.value ?? ''} label={name} onChange={(v) => setStep(step.id, (s) => void (s.value = v), 'value')} />
+    </>
+  );
+}
+
 const ASSIGN_OPS = ['=', '+=', '-=', '*=', '/=', '//=', '%=', '**=', '@=', '|=', '&=', '^=', '<<=', '>>='];
 
 /** An assign step: `target op value`, a variable (or an attribute, an item…) later statements read. */
@@ -648,6 +665,7 @@ function AssignSection({ step }: { step: Step }) {
         </select>
       </label>
       <h4><Tip tip={CLIP_HELP.assignValue}>Value</Tip></h4>
+      <ValueEditor value={step.value ?? ''} label="Value" names={targetNames(step.target)} code={false} onChange={(v) => setStep(step.id, (s) => void (s.value = v), 'value')} />
       <CodeArea value={step.value ?? ''} minLines={1} onChange={(v) => setStep(step.id, (s) => void (s.value = v), 'value')} />
     </section>
   );
@@ -1006,6 +1024,8 @@ function ExprAnimInspector({ r }: { r: AnimRef }) {
       </section>
       <section>
         <h4><Tip tip={CLIP_HELP.exprSrc}>Animation code</Tip></h4>
+        <ValueEditor value={anim.src ?? ''} label="Animation" code={false} onChange={(v) => setAnim(anim.id, (a) => void (a.src = v), 'src')} />
+        <MadeEarlier src={anim.src ?? ''} />
         <CodeArea value={anim.src ?? ''} minLines={2} onChange={(v) => setAnim(anim.id, (a) => void (a.src = v), 'src')} />
       </section>
       <ClipActions id={anim.id} />

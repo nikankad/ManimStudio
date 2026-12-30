@@ -1650,7 +1650,7 @@ def computed_steps(b):
         assert clip.count() == 1, pg.locator(".tl-lanes .clip.anim").all_inner_texts()
         clip.click()
         assert pg.locator(".inspector h3", has_text="FadeOut (code)").count() == 1
-        area = pg.locator(".inspector textarea").first
+        area = pg.locator(".inspector .code-area-small textarea").first
         assert area.input_value() == "*[FadeOut(m) for m in [a, b]]", area.input_value()
         area.fill("*[FadeOut(m, shift=DOWN) for m in [a, b]]")
         src = source()
@@ -2584,7 +2584,86 @@ class Many(Scene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def held_values(b):
+    """Shapes kept in variables, lists, dictionaries and on self: picked on the canvas, and set piece by piece"""
+    path = os.path.join(tempfile.mkdtemp(prefix="manim-studio-ui-"), "held.py")
+    open(path, "w").write("""from manim import *
+
+
+class Held(Scene):
+    def construct(self):
+        a, b = Dot(3 * LEFT), Square(side_length=1).shift(2 * DOWN)
+        self.sq = Square(color=RED)
+        dots = [[Dot().shift(i * RIGHT + j * UP) for i in range(3)] for j in range(2)]
+        shapes = {"one": Circle(radius=0.5).shift(4 * LEFT), "two": Triangle().shift(4 * RIGHT)}
+        big = True
+        label = Text("big") if big else Text("small")
+        self.add(a, b, self.sq, shapes["one"], shapes["two"])
+        move = a.animate(run_time=2).shift(UP)
+        self.play(move, FadeIn(label))
+        self.play(self.sq.animate.scale(0.5))
+        self.wait()
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        start = saved()
+        settled()
+
+        # two objects of one line, and one kept on self: objects like any other
+        pick("b")
+        insp.locator(".param", has_text="side_length").locator("input").first.fill("2")
+        src = saved()
+        assert "a, b = Dot(3 * LEFT), Square(side_length=2).shift(2 * DOWN)" in src, src
+        pick("self.sq")
+        insp.locator('.look[data-look="color"] input.field').first.fill("BLUE")
+        src = saved()
+        assert "self.sq = Square(color=BLUE)" in src, src
+
+        # a dictionary's shape, picked on the canvas
+        seek_end()
+        settled()
+        x, y = at(4, -0.3)
+        pg.mouse.click(x, y)
+        cards = insp.locator(".value-item")
+        assert insp.get_by_label("Key 2").input_value() == '"two"'
+        cards.first.locator(".made-open").click()
+        cards.first.locator(".param", has_text="radius").locator("input").first.fill("0.8")
+        src = saved()
+        assert '{"one": Circle(radius=0.8).shift(4 * LEFT), "two": Triangle().shift(4 * RIGHT)}' in src, src
+
+        def clip(text):
+            pg.locator(".tl-lanes .clip", has_text=text).first.click()
+
+        def value(target):  # the values are side by side where the scene starts
+            for v in pg.locator(".tl-lanes .clip.step.assign").all():
+                v.click()
+                if insp.get_by_label("Name", exact=True).first.input_value() == target:
+                    return
+            raise AssertionError(target)
+
+        # one of two shapes
+        value("label")
+        insp.get_by_label("Condition").fill("not big")
+        assert 'label = Text("big") if not big else Text("small")' in saved(), saved()
+        # an animation kept in a variable: its settings where it is played
+        clip("move")
+        insp.get_by_label("Options").fill("run_time=3")
+        src = saved()
+        assert "move = a.animate(run_time=3).shift(UP)" in src, src
+        for _ in range(12):
+            if saved() == start:
+                break
+            undo()
+        assert saved() == start, saved()
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

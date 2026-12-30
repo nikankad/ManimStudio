@@ -11,6 +11,7 @@ import {
   clearRange, playbackAt, playRange, setRangePoint, workArea,
   frameSnap, getState, previewEdit, previewTransform, requestFrame, selectedObjectIds, selectObjects, sequenceEnd, setPlaying, setPreviewWidth, setState,
   timecode, toast, toggleObjectSelection, type Center, type TransformDelta, useStore,
+  selectClips,
 } from '../store';
 import type { ObjInfo, Pt, SceneDoc, SceneObject, Tool } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
@@ -234,6 +235,10 @@ export function Viewport() {
     return hits[0]?.o;
   };
 
+  /** Shapes a variable holds (`dots[0]`): picked, they open the step that makes them. */
+  const madeAt = (p: Pt) => (frame?.made ?? []).filter((o) => p[0] >= o.box[0] - 4 * unit && p[0] <= o.box[2] + 4 * unit && p[1] >= o.box[1] - 4 * unit && p[1] <= o.box[3] + 4 * unit)
+    .sort((a, b) => area(a.box) - area(b.box))[0];
+
   /** Snap to points, intersections, endpoints, vertices, centers, midpoints, curves, then the grid. */
   const snapTo = (p: Pt, exclude: Set<string> = new Set()): Snap => {
     const tol = 10 * unit;
@@ -277,6 +282,8 @@ export function Viewport() {
   };
 
   const selIds = selectedObjectIds(selection);
+  const [held, setHeld] = useState<string | null>(null); // the name of the held shape under the pointer
+  const stepSel = new Set(selection?.kind === 'clips' ? selection.ids : []);
   // The part pointed at in Properties: where it was made, moved and scaled as its object has been since.
   const partBox = useStore((s) => s.partBox);
   const partOwner = partBox && visible.find((o) => o.id === partBox.object)?.box;
@@ -681,6 +688,8 @@ export function Viewport() {
       return toolClick(snapTo(at), e.detail >= 2);
     }
     const hit = hitTest(p);
+    const held = !hit && !e.shiftKey ? madeAt(p) : undefined;
+    if (held) return selectClips([held.step]);
     if (!hit) {
       if (!e.shiftKey) setState({ selection: null });
       svg.setPointerCapture(e.pointerId);
@@ -736,7 +745,11 @@ export function Viewport() {
       if (moved) previewEdit((d) => void applyGeoDrag(d, geoDrag, p, null));
       return setGeoDrag({ ...geoDrag, moved, last: p });
     }
-    if (!drag) return setHover(hitTest(p)?.id ?? null);
+    if (!drag) {
+      const over = hitTest(p);
+      setHeld(over ? null : madeAt(p)?.name ?? null);
+      return setHover(over?.id ?? null);
+    }
     const delta = computeDelta(drag, p, e.shiftKey);
     const moved = drag.moved || Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) > 0.03;
     if (moved && JSON.stringify(delta) !== JSON.stringify(drag.delta)) previewTransform(drag.id, delta, drag.center);
@@ -943,6 +956,15 @@ export function Viewport() {
               const [x1, y1] = toPx(pt.box[2], pt.box[1]);
               const on = selection?.kind === 'object' && selection.terms?.includes(pt.id);
               return <rect key={pt.id} x={x0 - 2} y={y0 - 2} width={x1 - x0 + 4} height={y1 - y0 + 4} className={`term-box ${on ? 'on' : ''}`}><title>Click to select this term (Alt-click to add)</title></rect>;
+            })}
+            {(frame?.made ?? []).filter((o) => o.name === held || stepSel.has(o.step)).map((o) => {
+              const [x0, y0] = toPx(o.box[0], o.box[3]), [x1, y1] = toPx(o.box[2], o.box[1]);
+              return (
+                <g key={o.name} pointerEvents="none">
+                  <rect className="part-box" x={x0 - 3} y={y0 - 3} width={x1 - x0 + 6} height={y1 - y0 + 6} />
+                  {(o.name === held) && <text className="made-name" x={x0 - 3} y={y0 - 8}>{o.name}</text>}
+                </g>
+              );
             })}
             {([[chosen, selInfo?.box, 'part-box chosen'], [partBox, partOwner, 'part-box']] as const).map(([part, owner, look]) => {
               if (!part || !owner || view) return null;

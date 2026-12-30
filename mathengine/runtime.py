@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import linecache
 import math
 import re
@@ -71,6 +72,7 @@ class RunResult:
     steps: list[StepTiming] = field(default_factory=list)
     anims: list[StepTiming] = field(default_factory=list)  # when manim runs each animation
     objects: list[dict] = field(default_factory=list)
+    made: list[dict] = field(default_factory=list)  # shapes on screen that variables hold (dots[0], d["a"]), and the step that made them
     camera: dict | None = None
     plays: int = 0
     image: str | None = None  # data: URL
@@ -92,6 +94,7 @@ class RunResult:
                        **({"curve": s.curve} if s.curve else {}),
                        **({"from": s.state0, "to": s.state1} if s.state1 is not None else {})} for s in self.anims],
             "objects": self.objects,
+            "made": self.made,
             "camera": self.camera,
             "plays": self.plays,
             "image": self.image,
@@ -113,6 +116,7 @@ class PreviewMixin:
         self._me_until = until
         self.renderer.play = self._me_render_play
         self._me_registry: dict[str, tuple[Any, str]] = {}
+        self._me_values: dict[str, tuple[Any, str]] = {}  # variables that aren't objects of the scene: value, step
         self._me_open: dict[str, float] = {}
         self._me_before: dict[str, list[str] | None] = {}
         self._me_steps: list[StepTiming] = []
@@ -124,6 +128,10 @@ class PreviewMixin:
     # hooks emitted by codegen(preview=True)
     def _me_reg(self, name: str, mob: Any, oid: str) -> None:
         self._me_registry[name] = (mob, oid)
+
+    def _me_value(self, sid: str, values: dict[str, Any]) -> None:
+        for name, value in values.items():
+            self._me_values[name] = (value, sid)
 
     def _me_shown(self) -> list[str] | None:
         """Ids of the objects on screen now, for the timeline's measuring run only: shown whole, as part of a group, or
@@ -500,6 +508,43 @@ def _object_boxes(scene: Any, part_index: dict[str, dict[str, int]] | None = Non
     return out
 
 
+def _made_boxes(scene: Any, limit: int = 200) -> list[dict]:
+    """The shapes on screen that a variable holds, alone or in a list, tuple or dictionary: ``dots[0]``, ``d["a"]``."""
+    m = manim()
+    on_screen = {id(x) for x in scene.get_mobject_family_members()}
+    seen = {id(mob) for mob, _oid in scene._me_registry.values()}
+    turned = _turned(_view(scene))
+    out: list[dict] = []
+
+    def look(name: str, value: Any, sid: str, depth: int = 0) -> None:
+        if len(out) >= limit or depth > 3:
+            return
+        if isinstance(value, m.Mobject):
+            if id(value) in seen or not any(id(x) in on_screen for x in value.get_family()):
+                return
+            seen.add(id(value))
+            try:
+                if any(x.has_points() for x in value.get_family()):
+                    ul, dr = value.get_corner(m.UL), value.get_corner(m.DR)
+                    info = {"name": name, "step": sid, "box": [float(ul[0]), float(dr[1]), float(dr[0]), float(ul[1])]}
+                    if turned:
+                        _as_seen(info, value, scene.camera)
+                    out.append(info)
+            except Exception:  # an unusual mobject: it can't be picked here
+                pass
+        elif isinstance(value, (list, tuple)):
+            for i, x in enumerate(value):
+                look(f"{name}[{i}]", x, sid, depth + 1)
+        elif isinstance(value, dict):
+            for k, x in value.items():
+                if isinstance(k, (str, int)):
+                    look(f"{name}[{json.dumps(k, ensure_ascii=False)}]", x, sid, depth + 1)
+
+    for name, (value, sid) in scene._me_values.items():
+        look(name, value, sid)
+    return out
+
+
 def _state(mob: Any) -> dict | None:
     """What the keyframe editor shows of an object: where it is, its size, opacity and colour (a ValueTracker: its
     value)."""
@@ -599,6 +644,7 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
             result.duration = scene.renderer.time
             result.plays = scene._me_plays
             result.objects = _object_boxes(scene, gen.part_index)
+            result.made = _made_boxes(scene)
             result.values = _tracker_values(scene)
             result.registry = {name: mob for name, (mob, _oid) in scene._me_registry.items()}
             cam = scene.camera

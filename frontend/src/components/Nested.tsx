@@ -4,6 +4,7 @@ import { parseList, splitTop } from '../pyparse';
 import { asOneEdit, getState, uid, uniqueName, updateDoc, useSignature, useStore } from '../store';
 import type { Args } from '../types';
 import { ArgsEditor, ChainEditor } from './Arguments';
+import { ValueEditor } from './Value';
 import { DeadArguments, LOOK_KEYS, LookSection, lookOf } from './Look';
 import { Field, ScrubNumber } from './ParamField';
 
@@ -97,26 +98,42 @@ export function MadeCard({ value, onChange, onRemove, onUp }: { value: string; o
   );
 }
 
-/** Shapes made in a loop: how many (or over what), and the shape each time round, whose settings can use the counter. */
-function EachCard({ value, onChange, onRemove }: { value: string; onChange: (v: string) => void; onRemove: () => void }) {
+/** Things made in a loop: how many (or over what), and one of them, whose settings can use the counter. */
+export function EachCard({ value, onChange, onRemove, single = false }: { value: string; onChange: (v: string) => void; onRemove?: () => void; single?: boolean }) {
   const e = parseEach(value)!;
   const set = (next: Partial<typeof e>) => onChange(formatEach({ ...e, ...next }));
-  const count = e.over.match(/^range\(\s*(\d+)\s*\)$/);
+  const vars = e.loops.map((l) => l.vars).join(', ');
   return (
     <div className="made-card each-card">
-      <div className="call-head">
-        <span className="small">{count ? 'Repeat' : 'For each'}</span>
-        {count && <><ScrubNumber value={Number(count[1])} min={0} step={0.1} precision={0} onChange={(n) => set({ over: `range(${Math.round(n)})` })} /><span className="muted small nowrap" title={`${e.vars} is 0 the first time, then 1, 2…`}>times, counter</span></>}
-        <Field className="mono num" value={e.vars} onChange={(v) => /^[A-Za-z_][\w\s,()]*$/.test(v) && set({ vars: v })} ariaLabel="Counter" />
-        {!count && <><span className="muted small">in</span><Field className="mono" value={e.over} onChange={(v) => v.trim() && set({ over: v })} ariaLabel="What it goes over" /></>}
-        <span className="spacer" />
-        {count && <button className="x-btn" title={`Over something else: ${e.over} as code`} aria-label="Loop over something else" onClick={() => set({ over: `[${Array.from({ length: Math.min(12, Number(count[1])) }, (_, i) => i).join(', ')}]` })}>{'{}'}</button>}
-        <button className="x-btn" title="Remove" aria-label="Remove these shapes" onClick={onRemove}>×</button>
-      </div>
+      {e.loops.map((l, k) => {
+        const count = l.over.match(/^range\(\s*(\d+)\s*\)$/);
+        const loop = (next: Partial<typeof l>) => set({ loops: e.loops.map((x, i) => (i === k ? { ...x, ...next } : x)) });
+        return (
+          <div className="call-head" key={k}>
+            <span className="small">{k ? 'and each time,' : ''} {count ? 'Repeat' : 'For each'}</span>
+            {count && <><ScrubNumber value={Number(count[1])} min={0} step={0.1} precision={0} onChange={(n) => loop({ over: `range(${Math.round(n)})` })} /><span className="muted small nowrap" title={`${l.vars} is 0 the first time, then 1, 2…`}>times, counter</span></>}
+            <Field className="mono num" value={l.vars} onChange={(v) => /^[A-Za-z_][\w\s,()]*$/.test(v) && loop({ vars: v })} ariaLabel="Counter" />
+            {!count && <><span className="muted small">in</span><Field className="mono" value={l.over} onChange={(v) => v.trim() && loop({ over: v })} ariaLabel="What it goes over" /></>}
+            {l.when !== undefined && <><span className="muted small">only if</span><Field className="mono" value={l.when} onChange={(v) => loop({ when: v.trim() || undefined })} ariaLabel="Only if" /></>}
+            <span className="spacer" />
+            {l.when === undefined && <button className="x-btn" title="Only some of them: add a condition" aria-label="Only if" onClick={() => loop({ when: 'True' })}>if</button>}
+            {count && <button className="x-btn" title={`Over something else: ${l.over} as code`} aria-label="Loop over something else" onClick={() => loop({ over: `[${Array.from({ length: Math.min(12, Number(count[1])) }, (_, i) => i).join(', ')}]` })}>{'{}'}</button>}
+            {e.loops.length > 1
+              ? <button className="x-btn" title="Remove this loop" aria-label="Remove this loop" onClick={() => set({ loops: e.loops.filter((_, i) => i !== k) })}>×</button>
+              : onRemove && <button className="x-btn" title="Remove" aria-label="Remove these" onClick={onRemove}>×</button>}
+          </div>
+        );
+      })}
       <Owner.Provider value={null}>{/* (one made in a loop can't be an object of its own) */}
-        {isMade(e.body) ? <MadeCard value={e.body} onChange={(v) => set({ body: v })} /> : <Field multiline className="mono" value={e.body} onChange={(v) => v.trim() && set({ body: v })} ariaLabel="What is made each time" />}
+        <ValueEditor value={e.body} onChange={(v) => v.trim() && set({ body: v })} label="What is made each time" />
       </Owner.Provider>
-      <p className="muted small">Any setting can use <code>{e.vars}</code>, as in <code>.shift({e.vars.split(',')[0].trim()} * RIGHT)</code>.</p>
+      <div className="row">
+        <p className="muted small">Any setting can use <code>{vars}</code>{!single && <>, as in <code>.shift({vars.split(',')[0].trim()} * RIGHT)</code></>}.</p>
+        <button className="ghost small" title="A loop in the loop: rows and columns" onClick={() => {
+          const used = new Set(vars.split(/\W+/));
+          set({ loops: [...e.loops, { vars: ['i', 'j', 'k', 'm', 'n'].find((x) => !used.has(x)) ?? 'i2', over: 'range(3)' }] });
+        }}>+ loop</button>
+      </div>
     </div>
   );
 }

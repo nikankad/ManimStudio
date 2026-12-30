@@ -6,6 +6,8 @@
 import DEFAULTS from './phrases.json';
 import { parseArgs, parseChain, pyString, splitTop } from './pyparse';
 import type { Anim, Step } from './types';
+import { readValue } from './made';
+import { NAME } from './pyparse';
 
 export type Section = 'animations' | 'methods' | 'statements' | 'blocks' | 'patterns' | 'updaters';
 export const SECTIONS: Section[] = ['animations', 'methods', 'statements', 'blocks', 'patterns', 'updaters'];
@@ -160,6 +162,9 @@ function exprWords(src: string, b: Book): Words {
     const target = parts.pos.shift() ?? '';
     return { name: target && /^[\w.[\]]+$/.test(target) ? target : cap(phrase(b, 'animations', call[1], parts)), sub: target && /^[\w.[\]]+$/.test(target) ? cap(phrase(b, 'animations', call[1], parts)) : '', keys: [{ section: 'animations', key: call[1], what: `${call[1]} animations` }] };
   }
+  const moves = readValue(s);
+  if (moves.kind === 'animate') return animWords({ id: '', cls: 'animate', target: moves.target, chain: moves.chain, args: {} }, b);
+  if (NAME.test(s.replace(/^\*\s*/, ''))) return { name: s.replace(/^\*\s*/, ''), sub: 'Made earlier', keys: [] };
   const cls = s.match(/([A-Z]\w*)\s*\(/)?.[1];
   return cls ? { name: cap(phrase(b, 'animations', cls, { pos: [], kw: {} })), sub: '', keys: [{ section: 'animations', key: cls, what: `${cls} animations` }] } : { name: b.statements.code ?? 'Code', sub: '', keys: [{ section: 'statements', key: 'code', what: 'Code' }] };
 }

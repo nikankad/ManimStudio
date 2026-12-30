@@ -3,7 +3,7 @@ import { useSignature, useStore } from '../store';
 import { ends } from '../made';
 import { useParts } from '../parts';
 import { rootName } from '../timeline';
-import { type Call, formatChain, parseArgs, parseChain } from '../pyparse';
+import { type Call, formatChain, NAME, parseArgs, parseChain } from '../pyparse';
 import type { Args, Param } from '../types';
 import { Field, ParamField } from './ParamField';
 import { Tip, type TipContent } from './Tip';
@@ -58,7 +58,7 @@ export function ArgsEditor({ params, args, onChange, hideStar, flat, title = 'Ar
 export function useChainClass(name: string | undefined): string {
   const obj = useStore((s) => s.doc.objects.find((o) => o.name === name));
   // a part of one (axes.x_axis): what it is, found in the object itself
-  const owner = useStore((s) => (obj || !name || /^\w+$/.test(name) ? undefined : s.doc.objects.find((o) => o.name === rootName(name))));
+  const owner = useStore((s) => (obj || !name || NAME.test(name) ? undefined : s.doc.objects.find((o) => o.name === rootName(name))));
   const part = useParts(owner?.name ?? '', name);
   if (name === 'self.camera.frame') return 'ScreenRectangle';
   if (obj && /^[A-Za-z_]\w*$/.test(obj.ctor)) return obj.ctor;

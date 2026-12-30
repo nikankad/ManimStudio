@@ -1,7 +1,7 @@
 // Constructions on the editor side: classification, dependencies and copying.
 // Mirrors mathengine/construct.py, which validates and compiles them.
 
-import { renameIdentifiers, splitTop } from './pyparse';
+import { NAME, renameIdentifiers, splitTop, wordsOf } from './pyparse';
 import type { Link, SceneDoc, SceneObject } from './types';
 
 export type GeoType =
@@ -79,7 +79,7 @@ export const EXPR_FIELDS: Partial<Record<Link['kind'], string[]>> = {
   area: ['a', 'b'], riemann: ['a', 'b', 'dx'], angle: ['radius'], graph: ['expr'], perpendicular: ['length'], parallel: ['length'],
 };
 
-const words = (s: string) => s.match(/[A-Za-z_]\w*/g) ?? [];
+const words = wordsOf;
 
 /** Parameter names (ValueTracker objects) a link's expressions read. */
 export function linkParams(link: Link | undefined, doc: SceneDoc): string[] {
@@ -308,7 +308,7 @@ export function literal(src: string | undefined): number | null {
 /** The parameter an expression is exactly (e.g. "t"), if it's a ValueTracker. */
 export function soleParam(src: string | undefined, doc: SceneDoc): SceneObject | undefined {
   const s = (src ?? '').trim();
-  return /^[A-Za-z_]\w*$/.test(s) ? doc.objects.find((o) => o.name === s && o.ctor === 'ValueTracker') : undefined;
+  return NAME.test(s) ? doc.objects.find((o) => o.name === s && o.ctor === 'ValueTracker') : undefined;
 }
 
 const MEET_TYPES: GeoType[] = ['line', 'circle', 'graph', 'axes', 'numberline'];

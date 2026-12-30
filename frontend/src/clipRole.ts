@@ -16,7 +16,7 @@ const SWAP = /^(ReplacementTransform|TransformMatching\w*|FadeTransform\w*|Trans
 /** Names an animation refers to: its target(s), and objects named in its arguments (a transform's target). */
 function namesIn(a: Anim): string[] {
   const out = [...targetsOf(a)];
-  for (const v of [...Object.values(a.args ?? {}), a.src ?? '']) for (const m of v.matchAll(/(^|[^\w.])([A-Za-z_]\w*)/g)) out.push(m[2]);
+  for (const v of [...Object.values(a.args ?? {}), a.src ?? '']) for (const m of v.matchAll(/(^|[^\w.])((?:self\.)?[A-Za-z_]\w*)/g)) out.push(m[2]);
   return out;
 }
 

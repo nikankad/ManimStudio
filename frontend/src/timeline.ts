@@ -5,7 +5,7 @@
 // Times come from manim (RunResult: when each statement and animation ran); a step that hasn't been measured
 // yet (just added) is estimated from its arguments until the next measurement arrives.
 
-import { closing, renameIdentifiers } from './pyparse';
+import { closing, renameIdentifiers, wordsOf } from './pyparse';
 import type { Anim, Args, Marker, MarkerCategory, RunResult, SceneDoc, SceneObject, Step } from './types';
 
 export const EPS = 1e-6;
@@ -460,7 +460,7 @@ export function targetsOf(a: Anim): string[] {
 const STRING = /([rRbBuUfF]{0,2})("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g;
 
 /** The animation class an expression builds ("FadeOut" of `*[FadeOut(m) for m in dots]`), else "code". */
-export const exprName = (src: string) => src.match(/([A-Z]\w*)\s*\(/)?.[1] ?? 'code';
+export const exprName = (src: string) => src.match(/([A-Z]\w*)\s*\(/)?.[1] ?? src.trim().match(/^\*?\s*((?:self\.)?[A-Za-z_]\w*)$/)?.[1] ?? (/\.animate\b/.test(src) ? 'animate' : 'code');
 
 /** The class an animation is, or builds (an expression animation). */
 export const animClass = (a: Anim) => (a.cls === 'expr' ? exprName(a.src ?? '') : a.cls);
@@ -480,13 +480,13 @@ export function partSteps(d: SceneDoc, obj: SceneObject): Step[] {
   return d.timeline.slice(from, to).filter((s) => s.kind === 'apply' && rootName(s.target ?? '') === obj.name && s.target!.trim() !== obj.name);
 }
 
-export const rootName = (expr: string) => expr.trim().match(/^[A-Za-z_]\w*/)?.[0] ?? '';
+export const rootName = (expr: string) => expr.trim().match(/^(self\.)?[A-Za-z_]\w*/)?.[0] ?? '';
 
 /** Every identifier a step's code reads (targets, arguments, chains, code), outside string literals. */
 export function namesUsed(s: Step): Set<string> {
   const texts: string[] = [...(s.targets ?? []), s.code ?? '', s.target ?? '', s.chain ?? '', s.value ?? '', s.head ?? '', ...Object.values(s.args ?? {})];
   for (const a of walk(s.anims)) texts.push(a.target ?? '', a.chain ?? '', a.src ?? '', ...Object.values(a.args ?? {}));
-  return new Set(texts.flatMap((t) => t.replace(STRING, '').match(/[A-Za-z_]\w*/g) ?? []));
+  return new Set(texts.flatMap((t) => wordsOf(t.replace(STRING, ''))));
 }
 
 /** Names a step uses (targets of its animations, added/removed objects). */
@@ -733,7 +733,7 @@ export function ensureDefined(d: SceneDoc, stepId: string) {
     if (i > 0) o.after = d.timeline[i - 1].id;
     else delete o.after;
     const texts = [o.ctor, o.chain ?? '', ...Object.values(o.args)];
-    todo.push(...texts.flatMap((t) => t.replace(STRING, '').match(/[A-Za-z_]\w*/g) ?? []));
+    todo.push(...texts.flatMap((t) => wordsOf(t.replace(STRING, ''))));
   }
 }
 
@@ -1007,7 +1007,7 @@ export function forgetObjects(d: SceneDoc, lay: Layout, names: Set<string>, ids:
     if (s.targets) {
       const had = s.targets.length;
       // a target is a name or an expression (`*dots`, `VGroup(a, b)`): one that uses a removed object goes
-      s.targets = s.targets.filter((t) => !(t.replace(STRING, '').match(/[A-Za-z_]\w*/g) ?? []).some((w) => names.has(w)));
+      s.targets = s.targets.filter((t) => !wordsOf(t.replace(STRING, '')).some((w) => names.has(w)));
       if (had && !s.targets.length) gone.add(s.id);
     }
   }

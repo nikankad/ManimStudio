@@ -50,6 +50,7 @@ class Generated:
     # element id (object, step, animation) -> where its code is: (line, col, end line, end col), 1-based lines,
     # 0-based columns in characters, end exclusive. An animation's is its exact expression inside the self.play.
     spans: dict[str, list[tuple[int, int, int, int]]] = field(default_factory=dict)
+    rows: dict[str, list[str]] = field(default_factory=dict)  # objects made on one line: the first's id -> all their ids
 
 
 def is_valid_name(name: str) -> bool:
@@ -472,6 +473,7 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
         for text, ref in top:
             emit(text, ref)
     spans: dict[str, list[tuple[int, int, int, int]]] = {}
+    rows: dict[str, list[str]] = {}
     for i, d in enumerate(docs):
         above = (d.get("scene") or {}).get("above")
         if above:  # the file's text between the scene before it and its class
@@ -483,10 +485,10 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
         if i not in need:
             continue
         if i == at:
-            _emit_scene(w, d, plans[i], preview, spans)
+            _emit_scene(w, d, plans[i], preview, spans, rows)
         else:
             start = len(w.lines)
-            _emit_scene(w, d, plans[i], False, {})
+            _emit_scene(w, d, plans[i], False, {}, {})
             name = (d.get("scene") or {}).get("name") or "MainScene"
             w.linemap.update({n: ("scene", name) for n in range(start + 1, len(w.lines) + 1)})
     footer = (doc.get("footer") or "").rstrip()
@@ -494,10 +496,11 @@ def generate(doc: dict, preview: bool = False, latex: bool | None = None) -> Gen
         emit("")
         emit("")
         emit(footer, ("header", "header"))
-    return Generated("\n".join(w.lines) + "\n", w.linemap, [d.to_json() for d in plan.diagnostics], plan.part_index, spans)
+    return Generated("\n".join(w.lines) + "\n", w.linemap, [d.to_json() for d in plan.diagnostics], plan.part_index, spans, rows)
 
 
-def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, spans: dict[str, list[tuple[int, int, int, int]]]) -> None:
+def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, spans: dict[str, list[tuple[int, int, int, int]]],
+                rows: dict[str, list[str]]) -> None:
     """One scene's class."""
     emit = w.emit
     scene = doc.get("scene", {})
@@ -526,10 +529,18 @@ def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, span
         if not preview:
             _spans(w.lines, start, len(w.lines), elem["id"], step, skip, spans)
 
-    for obj in groups.get(-1, []):
-        at = len(w.lines)
-        _emit_object(obj, emit, B, preview, plan)
-        placed(obj, at)
+    def objects(group: list[dict], indent: int) -> None:
+        for run in [[o] for o in group] if preview else object_rows(group, plan):
+            at = len(w.lines)
+            if len(run) == 1:
+                _emit_object(run[0], emit, indent, preview, plan)
+            else:
+                _emit_row(run, emit, indent, plan)
+                rows[run[0]["id"]] = [o["id"] for o in run]
+            for o in run:
+                placed(o, at)
+
+    objects(groups.get(-1, []), B)
     # Compound statements (block … end): their bodies are indented one level more. What doesn't balance is
     # repaired so the code always runs: a clause or end with no open block is left out, and so is a clause its
     # block can't have there (an else after a with, an except after a for, a second else; its steps stay in the
@@ -606,10 +617,7 @@ def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, span
             at = len(w.lines)
             _emit_step(step, emit, indent(), preview, doc, plan, skip)
             placed(step, at, step)
-        for obj in groups.get(i, []):
-            at = len(w.lines)
-            _emit_object(obj, emit, indent(), preview, plan)
-            placed(obj, at)
+        objects(groups.get(i, []), indent())
     while open_:
         close(open_[-1])
 
@@ -783,6 +791,37 @@ def _emit_object(obj: dict, emit, B: int, preview: bool, plan: construct.Plan) -
         emit(f"self._me_reg({name!r}, {name}, {obj['id']!r})", ref, B)
 
 
+def object_rows(group: list[dict], plan: construct.Plan) -> list[list[dict]]:
+    """The objects of a place, those the code makes in one statement together: ``a, b = Dot(), Square()``. They share
+    a ``row``, and are written so while they still follow one another and none is built from another."""
+    out: list[list[dict]] = []
+    for o in group:
+        last = out[-1] if out else []
+        if last and o.get("row") and last[0].get("row") == o["row"] and not any(x["id"] in plan.lines or plan.after.get(x["id"]) for x in (last[-1], o)) \
+                and not o.get("comment") and not o.get("gap") and not {x["name"] for x in last} & names_in(object_lines(o, plan)[0].split(" = ", 1)[1]):
+            last.append(o)
+        else:
+            out.append([o])
+    return out
+
+
+def row_lines(objs: list[dict], plan: construct.Plan) -> list[str]:
+    """``a, b = Dot(), Square()``, then what follows for each."""
+    lines = [object_lines(o, plan) for o in objs]
+    made = ", ".join(ls[0].split(" = ", 1)[1] for ls in lines)
+    return [f"{', '.join(o['name'] for o in objs)} = {made}", *(x for ls in lines for x in ls[1:])]
+
+
+def _emit_row(objs: list[dict], emit, B: int, plan: construct.Plan) -> None:
+    first = objs[0]
+    ref = ("object", first["id"])
+    if first.get("gap"):
+        emit("")
+    _emit_comment(first, emit, B, ref)
+    eol = next((o for o in reversed(objs) if o.get("eol")), {})
+    emit("\n".join(_with_eol(eol, as_written(first, row_lines(objs, plan)))), ref, B)
+
+
 def _with_eol(elem: dict, lines: list[str]) -> list[str]:
     """``lines`` with the element's end-of-line comment (``# …``) after the last one."""
     eol = (elem.get("eol") or "").strip()
@@ -798,16 +837,17 @@ def _emit_comment(elem: dict, emit, B: int, ref: tuple[str, str]) -> None:
             emit(line if line.startswith("#") else "# " + line, ref, B)
 
 
-_WORD = re.compile(r"\b[A-Za-z_]\w*\b")
+NAME = re.compile(r"^(self\.)?[A-Za-z_]\w*$")
+_WORD = re.compile(r"\bself\.[A-Za-z_]\w*|\b[A-Za-z_]\w*\b")  # self.axes is a name too: an object kept on the scene
 _STRING = re.compile(r"""(?:[rRbBuUfF]{0,2})("{3}[\s\S]*?"{3}|'{3}[\s\S]*?'{3}|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""")
 
 
 def names_in(src: str) -> set[str]:
-    """Identifiers a Python expression reads (not the words inside its string literals)."""
-    import ast
-
+    """Identifiers a Python expression reads (not the words inside its string literals), ``self.axes`` as one."""
     try:
-        return {n.id for n in ast.walk(ast.parse(src.strip(), mode="eval")) if isinstance(n, ast.Name)}
+        nodes = list(ast.walk(ast.parse(src.strip(), mode="eval")))
+        return {n.id for n in nodes if isinstance(n, ast.Name)} | \
+            {f"self.{n.attr}" for n in nodes if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"}
     except SyntaxError:
         return set(_WORD.findall(_STRING.sub("", src)))
 
@@ -947,5 +987,9 @@ def _emit_step(step: dict, emit, B: int, preview: bool, doc: dict, plan: constru
     inside = string_lines("\n".join(text for text, _ in lines))
     for k, (text, r) in enumerate(lines):
         emit(text, r, 0 if k in inside else B)
+    if preview and lines and step.get("kind") == "assign" and (step.get("op") or "=") == "=":  # what it holds can be picked on the canvas
+        names = [n for n in (x.strip() for x in re.sub(r"^[(\[](.*)[)\]]$", r"\1", step["target"].strip(), flags=re.S).split(",")) if NAME.match(n)]
+        if names:
+            emit(f"self._me_value({step['id']!r}, {{{', '.join(f'{n!r}: {n}' for n in names)}}})", ref, B)
     if preview:
         emit(f"self._me_step_end({step['id']!r})", ref, B)

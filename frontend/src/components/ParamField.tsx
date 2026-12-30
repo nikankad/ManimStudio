@@ -745,6 +745,7 @@ export function SharedLists() {
   const catalog = useStore((s) => s.catalog);
   const objects = useStore((s) => s.doc.objects);
   const base = useStore((s) => s.doc.scene.base);
+  const made = useStore((s) => s.frame?.made); // shapes a variable holds: dots[0]
   return (
     <>
       <datalist id="me-colors">{catalog?.colors.map((c) => <option key={c} value={c} />)}</datalist>
@@ -760,6 +761,7 @@ export function SharedLists() {
       </datalist>
       <datalist id="me-targets">
         {objects.map((o) => <option key={o.id} value={o.name} />)}
+        {[...new Set(made?.map((o) => o.name))].map((n) => <option key={n} value={n} />)}
         {['MovingCameraScene', 'ZoomedScene'].includes(base) && <option value="self.camera.frame" />}
       </datalist>
     </>

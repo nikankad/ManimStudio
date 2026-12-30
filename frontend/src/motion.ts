@@ -17,7 +17,7 @@ export interface Motion {
   read: RegExp; // the fields, in order, of the code it makes (spaces aside)
 }
 
-const NUM = '(-?[\\d.]+)', NAME = '([A-Za-z_]\\w*)', SRC = '(.+?)';
+const NUM = '(-?[\\d.]+)', NAME = '((?:self\\.)?[A-Za-z_]\\w*)', SRC = '(.+?)';
 const says = (body: string, dt = false) => new RegExp(`^lambda(\\w+)${dt ? ',(\\w+)' : ''}:${body}$`);
 
 export const MOTIONS: Motion[] = [
