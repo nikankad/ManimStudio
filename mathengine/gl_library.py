@@ -82,6 +82,13 @@ def as_animations(given):
     return out
 
 
+def Color(name="black", **kwargs):
+    """A colour by its name on the web, or its number."""
+    from PIL import ImageColor
+
+    return ManimColor("#%02x%02x%02x" % ImageColor.getrgb(name)[:3])
+
+
 def get_dist(a, b):
     return np.linalg.norm(np.array(b) - a)
 

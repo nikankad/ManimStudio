@@ -124,6 +124,8 @@ class Tiles(VGroup):
         self.arrange_in_grid(n_rows=2, n_cols=2)
         self.set_width(4, stretch=True)
         self.set_backstroke(BLACK, 5)
+        self.set_height(3, **{"stretch": True})
+        self[0].set_color(Color("tomato"))
         self.apply_depth_test()
 class S(TeacherStudentsScene):
     def construct(self):

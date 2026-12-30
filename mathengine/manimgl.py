@@ -1912,7 +1912,7 @@ class _Translator:
             return whole
         text = self.method_text(name, node, args, kws)
         same = text == f".{name}({', '.join(args + kws)})"
-        if same and not changed:
+        if same and not changed and name not in _METHOD:
             return None  # only what is inside changes: keep the text's own layout
         if "\n" in self.raw[self.span(f.value)[1]:self.span(f)[1]].decode("utf-8"):  # a chain written one call per line
             gap = self.raw[self.span(f.value)[1]:self.span(f)[1]].decode("utf-8")

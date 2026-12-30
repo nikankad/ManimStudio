@@ -65,10 +65,16 @@ def why(error: str) -> str:
     """The kind of failure, for the table."""
     if error == "time":
         return "Took longer than the limit"
-    if re.search(r"No such file|could not find|not found|FileNotFound|cannot find|does not exist|OSError", error):
-        return "Needs a file that isn't in the repository"
-    if re.search(r"ModuleNotFound|No module named", error):
-        return "Needs a Python package that isn't installed"
+    if error == "The interpreter stopped":
+        return "Ran out of memory"
+    if "NotImplemented" in error:
+        return "Only a base for other scenes: it can't run by itself in ManimGL either"
+    if re.search(r"No such file|could not find .* at either|CalledProcessError", error):
+        return "Needs a file that isn't in his public files"
+    if re.search(r"No module named|name '(GPT2\w*|cv2|mido|torch|tiktoken|sympy|pandas|transformers)' is not", error):
+        return "Needs a program or package that isn't installed here"
+    if re.search(r"'(uniforms|data|geometry)'|uniform_block", error):
+        return "Works on ManimGL's shaders or raw point data"
     if re.search(r"latex|dvisvgm", error, re.I):
         return "LaTeX can't draw it"
     return "Something the translation doesn't cover"

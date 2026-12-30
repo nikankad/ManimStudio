@@ -23,7 +23,10 @@ the `manim` CLI.
 - **Code**: the project as editable manim code, in sync both ways. Paste or open a whole manim file and its
   scenes become the project; anything it can't model is kept as a code step.
 - **3Blue1Brown's code**: files written for ManimGL (his version of manim) are rewritten for the Community Edition
-  when opened or pasted. What only exists in his private files (the Pi creatures…) becomes a labelled placeholder.
+  when opened or pasted. The Pi characters are drawn anew; other private artwork becomes a labelled placeholder.
+  [How many of his real scenes run](docs/research/manimgl-coverage.md).
+- **Sound**: waveforms on the timeline to move, trim and cut; record a voice-over and time animations to it.
+- **Export**: MP4, MOV or WebM with a clear background, GIF, a picture, captions.
 - **Library**: drag any manim class onto the canvas or a track; each is pictured as manim draws it.
 - **Inspector**: a control for every parameter, chosen from its manim signature (pickers, sliders, lists,
   grids), with a `{}` toggle to type raw Python. Style (gradients, outline, gloss, layer), parts of an object
@@ -71,12 +74,13 @@ manim-studio examples/sine_tracker.manimstudio
 manim-studio --browser                      # use your browser instead of a native window
 manim-studio scene.py                       # open a manim file as a timeline
 manim-studio render video.manimstudio -q 1080p -o video.mp4   # headless render: every scene, joined (-s Name: one)
+manim-studio render video.manimstudio -o clip.gif             # .mov and .webm keep a clear background
 manim-studio code scene.manimstudio > scene.py                # export plain manim code
 manim-studio import scene.py -o scene.manimstudio             # convert a file to a project
 ```
 
 Shortcuts: Space play · J/K/L · ←/→ frame · M marker · S snap · Del / ⇧Del ripple delete · ⌘Z/⇧⌘Z ·
-⌘S · ⌘D duplicate · PgUp/PgDn scene · 1–8 drawing tools · ? or F1 help.
+⌘S · ⌘D duplicate · PgUp/PgDn scene · 1–8 drawing tools, 9 turn, 0 camera frame · ? or F1 help.
 
 ## How it works
 
@@ -91,6 +95,8 @@ frontend/ (React)  ──HTTP (127.0.0.1 + session token)──▶  mathengine/s
                                                             ├─ mathexpr.py   math expressions → Python
                                                             ├─ starters.py   built-in constructions
                                                             ├─ runtime.py    seek to time t, render one frame
+                                                            ├─ drawing.py    the inside of a class of your own, as a scene
+                                                            ├─ sound.py      waveforms, trimming, recordings
                                                             └─ render.py     `manim render` for video
 ```
 
