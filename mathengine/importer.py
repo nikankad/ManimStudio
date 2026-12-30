@@ -37,7 +37,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import catalog, codegen, construct, defs, manimgl, mathexpr, project, tex, timeline
+from . import bundle, catalog, codegen, construct, defs, manimgl, mathexpr, project, tex, timeline
 
 # Lines codegen writes itself; dropped from the header so they aren't written twice.
 _AUTO_IMPORTS = {"from manim import *", "import numpy as np", "import svgelements as se", construct.TERMS_IMPORT}
@@ -1091,15 +1091,18 @@ def _match_scenes(names: list[str], base: list[dict]) -> dict[str, dict]:
     return out
 
 
-def import_code(code: str, scene: str | None = None, base: dict | None = None) -> Imported:
+def import_code(code: str, scene: str | None = None, base: dict | None = None, path: str | None = None) -> Imported:
     """Read manim code into a document. ``scene``: which Scene class to edit (default: the one that was edited in
-    ``base``, or the first with a construct); the file's other scenes come along."""
+    ``base``, or the first with a construct); the file's other scenes come along. ``path``: the file the code is in,
+    to find the project's other files it imports."""
     notes: list[str] = []
     translated = manimgl.is_manimgl(code)
     if translated:
         _parse(code)
-        out = manimgl.translate(code)
+        out = manimgl.translate(code, path)
         code, notes = out.code, list(out.notes)
+    elif path:
+        code, notes = bundle.bundle(code, path)
     raw = code
     found = [h for h in _HELPERS if h.strip("\n") in code]
     for helper in found:

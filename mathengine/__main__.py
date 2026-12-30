@@ -154,7 +154,7 @@ def _import(file: str, scene: str | None, output: str | None) -> int:
     from .project import save_project
 
     try:
-        res = import_code(Path(file).read_text(encoding="utf-8"), scene)
+        res = import_code(Path(file).read_text(encoding="utf-8"), scene, path=file)
     except CodeError as exc:
         print(f"error: {exc.message}", file=sys.stderr)
         return 1

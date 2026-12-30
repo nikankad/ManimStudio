@@ -25,6 +25,7 @@ import re
 import time as _time
 import traceback
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -505,7 +506,8 @@ def _state(mob: Any) -> dict | None:
     m = manim()
     try:
         if isinstance(mob, m.ValueTracker):
-            return {"value": round(float(mob.get_value()), 6)}
+            value = mob.get_value()
+            return {"value": round(float(value), 6) if np.ndim(value) == 0 and not isinstance(value, complex) else str(value)}
         c = mob.get_center()
         out: dict = {"center": [round(float(c[0]), 4), round(float(c[1]), 4)], "width": round(float(mob.width), 4),
                      "height": round(float(mob.height), 4)}
@@ -527,6 +529,8 @@ def _tracker_values(scene: Any) -> dict[str, float]:
     for name, (mob, _oid) in scene._me_registry.items():
         if isinstance(mob, m.ValueTracker):
             v = mob.get_value()
+            if np.ndim(v):  # a tracker of the scene's own that keeps several numbers
+                continue
             if not isinstance(v, complex):  # a ComplexValueTracker has no number to show
                 out[name] = float(v)
     return out
@@ -572,7 +576,7 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
     with m.tempconfig(overrides):
         scene = None
         try:
-            ns: dict[str, Any] = {"__name__": "mathengine_scene"}
+            ns: dict[str, Any] = {"__name__": "mathengine_scene", "__file__": str(Path("scene.py").resolve())}
             exec(compile(gen.source, filename, "exec"), ns)
             scene_cls = ns[doc.get("scene", {}).get("name") or "MainScene"]
             preview_cls = type(scene_cls.__name__, (PreviewMixin, scene_cls), {})

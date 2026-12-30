@@ -11,6 +11,7 @@ import ast
 import enum
 import functools
 import inspect
+import os
 import textwrap
 import re
 import typing
@@ -1261,6 +1262,7 @@ def header_namespace(header: str) -> dict[str, Any]:
     ns: dict[str, Any] = dict(vars(m))
     ns.update({k: v for k, v in vars(rate_functions).items() if not k.startswith("_")})
     ns["np"] = np
+    ns["__file__"] = os.path.abspath("scene.py")
     try:
         exec(compile(header, "<mathengine-header>", "exec"), ns)
     except Exception:  # what can't run here (a missing package, a class made from a scene) doesn't hide the rest

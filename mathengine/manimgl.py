@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import ast
 import builtins
+import functools
 import importlib.util
 import inspect
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # ----------------------------------------------------------------------------- what differs
 
@@ -40,6 +42,7 @@ _ONLY_GL = {"ShowCreation", "TexMobject", "TextMobject", "OldTex", "OldTexText",
             "FRAME_Y_RADIUS", "WiggleOutThenIn", "FullScreenFadeRectangle"}
 
 _RENAME = {
+    "VectorField": "CoordinateVectorField",
     "ShowCreation": "Create", "Tex": "MathTex", "OldTex": "MathTex", "TexMobject": "MathTex", "SingleStringTex": "MathTex",
     "TexText": "Tex", "OldTexText": "Tex", "TextMobject": "Tex", "WiggleOutThenIn": "Wiggle", "VShowPassingFlash": "ShowPassingFlash",
     "ParametricCurve": "ParametricFunction", "ParametricSurface": "Surface", "StrokeArrow": "Arrow", "FillArrow": "Arrow",
@@ -107,7 +110,7 @@ _KWARGS: dict[str, dict[str, str | None]] = {
 }
 _KW_GONE = {"shading", "gloss", "shadow", "depth_test", "flat_stroke", "stroke_behind", "fill_border_width", "anti_alias_width",
             "joint_type", "texture_paths", "is_fixed_in_frame", "reflectiveness", "use_winding_fill", "long_lines", "recurse_up",
-            "suspend_updating"}
+            "suspend_updating", "min_total_width"}
 _KW_ANYWHERE = {"recurse": "family"}
 
 # Methods only ManimGL's renderer needs: they change nothing here, so they are left out of the code.
@@ -128,7 +131,7 @@ _METHOD = {
 _METHOD_KW: dict[str, dict[str, str | None]] = {
     "get_area_under_graph": {"fill_color": "color", "fill_opacity": "opacity"}, "add_updater": {"call": "call_updater"},
     "arrange_in_grid": {"n_rows": "rows", "n_cols": "cols", "fill_rows_first": None, "aligned_edge": "cell_alignment", "buff_ratio": None, "h_buff_ratio": None, "v_buff_ratio": None},
-    "set_stroke": {"behind": "background", "flat": None}, "set_fill": {"border_width": None}, "make_smooth": {"approx": None},
+    "set_stroke": {"behind": "background", "flat": None}, "set_fill": {"border_width": None, "gradient_direction": None}, "set_length": {"about_point": None}, "make_smooth": {"approx": None},
     "set_points_smoothly": {"approx": None, "true_smooth": None}, "get_graph": {"bind": None}, "save_state": {"use_deepcopy": None},
     "copy": {"deep": None}, "scale": {"min_scale_factor": None}, "become": {"match_updaters": None}, "wait": {"note": None, "ignore_presenter_mode": None},
     "add_coordinate_labels": {"font_size": None, "excluding": None}, "add_updater_": {}, "get_riemann_rectangles": {"colors": "color", "negative_color": None},
@@ -153,10 +156,16 @@ _IMPLICIT = {"it": "import itertools as it", "itertools": "import itertools", "r
              "lru_cache": "from functools import lru_cache", "Fraction": "from fractions import Fraction", "time": "import time",
              "Path": "from pathlib import Path"}
 
+# LaTeX commands ManimGL's template has and Community Edition's doesn't, by the package they come from
+_LATEX = {"pifont": "ding", "wasysym": "mercury|venus|earth|mars|jupiter|saturn|smiley|frownie", "mathrsfs": "mathscr", "relsize": "mathlarger|mathsmaller"}
 _HELPERS = {
     "tex_parts": '''
 def tex_parts(mobject, tex):
     """The parts of an equation (or a Text) that show ``tex``: every place it appears, in reading order."""
+    if not isinstance(mobject, Mobject):  # a dictionary
+        return mobject[tex]
+    if hasattr(tex, "findall"):  # a pattern
+        return VGroup(*[p for t in dict.fromkeys(tex.findall(getattr(mobject, "tex_string", None) or mobject.text)) for p in tex_parts(mobject, t)])
     found = [mobject.id_to_vgroup_dict[key] for text, key in getattr(mobject, "matched_strings_and_ids", []) if text == tex]
     if found:
         return VGroup(*found)
@@ -199,6 +208,13 @@ def changeable_number(mobject, value, index=0, replace_all=False, **config):
     mobject.add(number)
     return number
 ''',
+    "brace_label": '''
+def label_of_brace(brace, kind, *strings, buff=DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, **style):
+    """What a brace says, at its tip."""
+    label = kind(*strings, **style)
+    brace.put_at_tip(label, buff=buff)
+    return label
+''',
     "tangent_line": '''
 def tangent_line(axes, x, graph, length=5):
     """The line touching ``graph`` at ``x``."""
@@ -216,6 +232,150 @@ class GlowDot(VGroup):
             self.add(Dot(center, radius=radius * k / 10, color=color, stroke_width=0, fill_opacity=0.35 * opacity * (1 - k / 11) ** glow_factor))
         self.add(Dot(center, radius=radius * 0.12, color=color, fill_opacity=opacity))
 ''',
+    "axes_options": '''
+def axes_options(kind, **options):
+    """The options of a pair of axes written for ManimGL, as manim's Axes take them: one unit long for each unit, no tips."""
+    given = {{"width": "x_length", "height": "y_length", "depth": "z_length"}.get(k, k): v for k, v in options.items()}
+    unit = given.pop("unit_size", 1)
+    for axis, default in zip("xyz" if kind is ThreeDAxes else "xy", ((-8, 8), (-4, 4), (-4, 4))):
+        low, high = given.setdefault(f"{axis}_range", list(default))[:2]
+        if given.get(f"{axis}_length") is None:
+            given[f"{axis}_length"] = (high - low) * unit
+    config = dict(given.pop("axis_config", None) or {})
+    given.setdefault("tips", config.pop("include_tip", False))
+    for key in ("big_tick_numbers", "big_tick_spacing", "num_sampled_graph_points_per_tick"):
+        given.pop(key, None)
+    return {**given, "axis_config": config}
+''',
+    "MissingPicture": '''
+class MissingPicture(VGroup):
+    """A frame that holds the place of a picture whose file isn't here."""
+
+    def __init__(self, name, height=None, width=None, **kwargs):
+        super().__init__()
+        label = Text(name, font_size=22, color=GREY_B)
+        box = Rectangle(width=max(label.width + 0.4, 3), height=2, color=GREY_B, stroke_width=2, fill_color=BLACK, fill_opacity=0.4)
+        self.add(box, label)
+        if height or width:
+            self.scale_to_fit_height(height) if height else self.scale_to_fit_width(width)
+''',
+    "characters_of": '''
+def characters_of(text):
+    """The characters of a text or an equation, one after the other."""
+    return VGroup(*text.family_members_with_points())
+''',
+    "whole_commands": '''
+def whole_commands(self, strings, tex):
+    """Where the first of ``strings`` is in ``tex``, for coloring it: never inside a command ("d" in ``\\\\mid``)."""
+    best = None
+    for s in strings:
+        for m in re.finditer(re.escape(s), tex):
+            before, after = tex[:m.start()], tex[m.end():]
+            if s[0].isalpha() and re.search(r"\\\\[A-Za-z]*$|\\\\(begin|end)\\{\\w*$", before) or before.endswith("\\\\"):
+                continue
+            if re.search(r"\\\\[A-Za-z]*[A-Za-z]$", s) and after[:1].isalpha():
+                continue
+            if best is None or (m.start(), -m.end()) < (best[0], -best[1]):
+                best = m.span()
+            break
+    return best and re.match("(.{%d})(.{%d})(.*)" % (best[0], best[1] - best[0]), tex, re.DOTALL)
+
+
+def one_exponent(split):
+    """``x^n`` with the n colored: braces keep it one exponent."""
+    def handle(self, index, match):
+        text, rest = split(self, index, match)
+        k = len(match.group(1))
+        return (text[:k] + "{" + text[k:] + "}" if text[:k].endswith(("^", "_")) else text), rest
+    return handle
+
+
+MathTex._locate_first_match = whole_commands
+MathTex._handle_match = one_exponent(MathTex._handle_match)
+''',
+    "rows_of_points": '''
+def rows_of_points(find):
+    """Many numbers at once give a point in each row."""
+    def points(self, *coords, **kwargs):
+        if len(coords) == 1 and np.ndim(coords[0]) == 1 and not isinstance(self, CoordinateSystem) or isinstance(self, ComplexPlane) and np.ndim(coords[0]) == 1:
+            return np.array([find(self, c, **kwargs) for c in coords[0]])
+        out = find(self, *coords, **kwargs)
+        return out.T if any(np.ndim(c) for c in coords) and np.ndim(out) == 2 and len(out) == 3 else out
+    return points
+
+
+for kind, name in ((Axes, "coords_to_point"), (Axes, "c2p"), (NumberLine, "number_to_point"), (NumberLine, "n2p"), (ComplexPlane, "number_to_point"), (ComplexPlane, "n2p")):
+    setattr(kind, name, rows_of_points(getattr(kind, name)))
+''',
+    "missing_files": '''
+def frame_if_missing(init, stand_in):
+    """A picture whose file isn't here is an empty frame of its size, so the scene still runs."""
+    def start(self, *args, **options):
+        try:
+            init(self, *args, **options)
+        except OSError:
+            print("Not found, a frame stands in for it:", args[:1] or options.get("file_name") or getattr(self, "file_name", ""))
+            options.pop("file_name", None)
+            init(self, stand_in(), *args[1:], **options)
+    return start
+
+
+def frame_svg():
+    import tempfile
+    path = Path(tempfile.gettempdir()) / "mathengine_frame.svg"
+    path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="none" stroke="#888" stroke-width="2"/></svg>')
+    return str(path)
+
+
+SVGMobject.__init__ = frame_if_missing(SVGMobject.__init__, frame_svg)
+ImageMobject.__init__ = frame_if_missing(ImageMobject.__init__, lambda: np.full((90, 160, 3), 70, dtype=np.uint8))
+
+
+def sound_if_there(add_sound):
+    def play(self, *args, **options):
+        try:
+            add_sound(self, *args, **options)
+        except OSError:
+            print("Not found, left out:", args[:1])
+    return play
+
+
+Scene.add_sound = sound_if_there(Scene.add_sound)
+''',
+    "loose_options": '''
+def loose_options(init):
+    """Options a class passes on that manim doesn't know become attributes, instead of stopping the scene."""
+    def start(self, *args, **options):
+        known = {"color", "name", "dim", "target", "z_index"}
+        for name in [k for k in options if k not in known]:
+            value = options.pop(name)
+            if not hasattr(type(self), name):
+                self.__dict__.setdefault(name, value)
+        init(self, *args, **options)
+    return start
+
+
+Mobject.__init__ = loose_options(Mobject.__init__)
+''',
+    "mixed_groups": '''
+def add_any(self, *mobjects):
+    """Groups of shapes can hold pictures and values too, and take lists."""
+    for m in mobjects:
+        Mobject.add(self, *([m] if isinstance(m, Mobject) else m))
+    return self
+
+
+VGroup.add = add_any
+VMobject._assert_valid_submobjects = lambda self, mobjects: self
+''',
+    "strings_as_keys": '''
+def strings_as_keys(get):
+    """``equation[symbol]`` with a text in ``symbol``: the parts of the equation that show it."""
+    return lambda self, key: tex_parts(self, key) if isinstance(key, (str, re.Pattern)) else get(self, key)
+
+
+VMobject.__getitem__ = strings_as_keys(VMobject.__getitem__)
+''',
     "Placeholder": '''
 class Placeholder(VGroup):
     """Stands where the original code draws something manim doesn't have: a labelled box. Replace a class made from
@@ -232,7 +392,54 @@ class Placeholder(VGroup):
         return self
 ''',
 }
-_NEEDS = {"changeable_number": ["tex_parts"]}
+_NEEDS = {"changeable_number": ["tex_parts"], "strings_as_keys": ["tex_parts"]}
+
+
+class _Library:
+    """The parts of gl_library.py, by name, with what each needs."""
+
+    def __init__(self) -> None:
+        self.src = (Path(__file__).parent / "gl_library.py").read_text(encoding="utf-8")
+        tree = ast.parse(self.src)
+        self.rows = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Assign))]
+        self.at: dict[str, int] = {}
+        for i, n in enumerate(self.rows):
+            for name in [t.id for t in n.targets if isinstance(t, ast.Name)] if isinstance(n, ast.Assign) else [n.name]:
+                self.at[name] = i
+        self.methods = {n[2:] for n in self.at if n.startswith("m_")}
+        self.scene_methods = {n[2:] for n in self.at if n.startswith("s_")}
+        self.names = {n for n in self.at if not n.startswith(("m_", "s_", "_"))}
+        self.scenes = {n.name: {x.name for x in n.body if isinstance(x, ast.FunctionDef)} | {t.id for x in n.body if isinstance(x, ast.Assign) for t in x.targets if isinstance(t, ast.Name)}
+                       | {x.attr for x in ast.walk(n) if isinstance(x, ast.Attribute) and isinstance(x.ctx, ast.Store) and _is_self(x.value)}
+                       for n in self.rows if isinstance(n, ast.ClassDef) and self.is_scene(n)}
+        self.bases = {n.name: [ast.unparse(b) for b in n.bases] for n in self.rows if isinstance(n, ast.ClassDef)}
+
+    def is_scene(self, node: ast.ClassDef) -> bool:
+        return any(b == "Scene" or b.endswith("Scene") for b in map(ast.unparse, node.bases))
+
+    def closure(self, names: set[str]) -> list[ast.stmt]:
+        """The parts called ``names`` and all they need, in the order they are written in."""
+        found: set[int] = set()
+        todo = [n for n in names if n in self.at]
+        while todo:
+            i = self.at[todo.pop()]
+            if i in found:
+                continue
+            found.add(i)
+            for x in ast.walk(self.rows[i]):
+                if isinstance(x, ast.Name) and x.id in self.at:
+                    todo.append(x.id)
+                if isinstance(x, ast.Attribute) and f"m_{x.attr}" in self.at and x.attr in ("get_radius", "get_bounding_box_point"):
+                    todo.append(f"m_{x.attr}")
+        return [self.rows[i] for i in sorted(found)]
+
+    def text(self, node: ast.stmt) -> str:
+        return ast.get_source_segment(self.src, node) or ""
+
+
+@functools.lru_cache(maxsize=1)
+def library() -> _Library:
+    return _Library()
 _HELPER_NOTES = {
     "Placeholder": "{names}: drawings from 3Blue1Brown's own library, which manim doesn't have. Labelled boxes stand in for them; "
                    "edit their classes at the top of the code to use drawings of your own.",
@@ -255,9 +462,14 @@ def is_manimgl(code: str) -> bool:
     return bool(names & _ONLY_GL) and not re.search(r"^\s*(def|class)\s+(%s)\b" % "|".join(sorted(names & _ONLY_GL)), code, re.M)
 
 
-def translate(code: str) -> Translation:
-    """ManimGL code -> Community Edition code (raises SyntaxError when Python can't read it)."""
-    return _Translator(code).run()
+def translate(code: str, path: str | None = None) -> Translation:
+    """ManimGL code -> Community Edition code (raises SyntaxError when Python can't read it). ``path``: the file it is
+    in, so what it uses of the files next to it comes along."""
+    from .bundle import bundle
+
+    code, notes = bundle(code, path, (*_MODULES, "custom", "once_useful_constructs", "stage_scenes"))
+    out = _Translator(code, path).run()
+    return Translation(out.code, notes + out.notes)
 
 
 # ----------------------------------------------------------------------------- the translator
@@ -304,9 +516,11 @@ class _Class:
 
 
 class _Translator:
-    def __init__(self, code: str):
+    def __init__(self, code: str, path: str | None = None):
+        self.path = path
+        self.dropped: set[int] = set()  # statements commented out
         code = code.expandtabs(4) if "\t" in code else code
-        self.code = code.replace("\\mathds", "\\mathbb")  # (Community Edition's LaTeX template has no dsfont)
+        self.code = re.sub(r"\\minus(?![A-Za-z])", "-", code.replace("\\mathds", "\\mathbb"))  # (Community Edition's LaTeX template has no dsfont)
         self.raw = self.code.encode("utf-8")
         self.tree = ast.parse(self.code)
         self.starts = [0]
@@ -457,10 +671,26 @@ class _Translator:
 
         known |= set(vars(rate_functions))
         missing = used - known
+        self._loosen(tree, body)
         lines = sorted({_IMPLICIT[n] for n in missing if n in _IMPLICIT} | self.imports)
         missing -= set(_IMPLICIT)
         called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
         bases = {b.id for n in ast.walk(tree) if isinstance(n, ast.ClassDef) for b in n.bases if isinstance(b, ast.Name)}
+        lib = library()
+        wanted = (missing | used - self.defined - made) & lib.names
+        missing -= wanted
+        calls = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)}
+        own = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        methods = sorted(calls & lib.methods - own)
+        scene_methods = sorted(calls & lib.scene_methods - own)
+        parts = lib.closure(wanted | {f"m_{n}" for n in methods} | {f"s_{n}" for n in scene_methods})
+        for n in parts:
+            names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
+            lines += [f"import {k}" + (" as it" if k == "itertools" else "") for k, v in (("itertools", "it"), ("random", "random")) if v in names]
+            methods += [x.id[2:] for x in ast.walk(n) if isinstance(x, ast.Name) and x.id.startswith("m_") and x.id[2:] not in methods]
+        lines = sorted(set(lines))
+        if any(isinstance(n, ast.ClassDef) and n.name == "PiCreature" for n in parts):
+            self.note("The pi characters are drawn by the code itself, with the same moods: 3Blue1Brown's own artwork isn't in manim.")
         drawings = sorted(n for n in missing if n[:1].isupper() and not n.isupper() and n in called | bases)
         rest = sorted(missing - set(drawings))
         if rest:
@@ -477,7 +707,11 @@ class _Translator:
                           and not any(hasattr(c, n.func.attr) for c in (self.m.VGroup, self.m.Scene, self.m.ThreeDScene, self.m.MathTex, self.m.Axes,
                                                                         self.m.ValueTracker, self.m.Line, self.m.Brace, str, dict, list, self.m.ThreeDCamera))
                           and n.func.attr not in self.own_methods() | {"animate"} and not hasattr(self.m.np, n.func.attr)})
-            extra[-1] += "".join(f"\n    {n} = stay" for n in own)
+            extra[-1] += "".join(f"\n    {n} = stay" for n in own if n not in lib.methods)
+        extra += [lib.text(n) for n in parts]
+        if methods or scene_methods:
+            extra.append("\n".join([f"Mobject.{n} = m_{n}" for n in sorted(set(methods)) if f"m_{n}" in lib.at]
+                                   + [f"Scene.{n} = s_{n}" for n in scene_methods]))
         extra += [f'class {n}(Placeholder):\n    """Drawn in the original code by 3Blue1Brown\'s own library."""' for n in drawings]
         # they go below the file's imports (after its docstring and __future__ imports)
         rows = body.split("\n")
@@ -489,6 +723,9 @@ class _Translator:
             at = n.end_lineno or n.lineno
         has_manim = any(isinstance(n, ast.ImportFrom) and n.module == "manim" for n in tree.body)
         block = ([] if has_manim else ["from manim import *"]) + lines
+        packages = [p for p, names in _LATEX.items() if re.search(rf"\\({names})(?![A-Za-z])", body)]
+        if packages:
+            block += ["", "".join([*(f'config.tex_template.add_to_preamble(r"\\usepackage{{{p}}}")\n' for p in packages)]).rstrip("\n")]
         if re.search(r"\bnp\.", body) or extra:
             block += [] if re.search(r"^import numpy as np$", body, re.M) else ["import numpy as np"]
         out = rows[:at] + block
@@ -496,6 +733,49 @@ class _Translator:
             out += ["", "", "\n\n\n".join(extra), ""]
         tail = rows[at:]
         return "\n".join(out + tail)
+
+    def _shape(self, name: str) -> bool:
+        """Whether a variable is always made by a class (``x = Square()``), so it isn't a list."""
+        values = self._values.get(name, [])
+        def made(v: ast.AST) -> bool:
+            while isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute):
+                v = v.func.value
+            return isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id[:1].isupper()
+        return bool(values) and all(map(made, values))
+
+    def _loosen(self, tree: ast.Module, body: str) -> None:
+        """Helpers for what ManimGL lets pass and Community Edition stops at, where the code relies on it."""
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ClassDef) and not (self.classes.get(n.name) and self.classes[n.name].scene):
+                for c in ast.walk(n):
+                    if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "__init__" and c.keywords:
+                        self.helpers.add("loose_options")
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and isinstance(getattr(self.m, n.func.id, None), type) \
+                    and issubclass(getattr(self.m, n.func.id), self.m.Mobject) and any(k.arg is None for k in n.keywords) and n.func.id not in self.defined:
+                self.helpers.add("loose_options")
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "VGroup" and len(n.args) == 1 \
+                    and (isinstance(n.args[0], ast.Call) and isinstance(n.args[0].func, ast.Name) and n.args[0].func.id[:1].islower() or isinstance(n.args[0], (ast.Name, ast.Subscript))
+                         and not (isinstance(n.args[0], ast.Name) and self._shape(n.args[0].id))):
+                self.helpers.add("mixed_groups")
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "__init__" and any(isinstance(a, ast.GeneratorExp) for a in n.args):
+                self.helpers.add("mixed_groups")
+        if re.search(r"\bVGroup\b", body) and re.search(r"(?<!V)\bGroup\(|\bImageMobject\(|\bself\.add\([^)]*track", body):
+            self.helpers.add("mixed_groups")
+        for n in ast.walk(tree):  # pictures and sounds whose names are only known when the scene runs, or whose files aren't here
+            if isinstance(n, ast.ClassDef) and any(ast.unparse(b) in ("SVGMobject", "ImageMobject") for b in n.bases) \
+                    or isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("SVGMobject", "ImageMobject") and not (n.args and isinstance(n.args[0], ast.Constant)) \
+                    or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add_sound" and n.args \
+                    and not (isinstance(n.args[0], ast.Constant) and self._here(str(n.args[0].value), (".wav", ".mp3"))):
+                self.helpers.add("missing_files")
+                self.imports.add("from pathlib import Path")
+        keys = {k.value for n in ast.walk(tree) for k in (n.keys if isinstance(n, ast.Dict) else n.elts if isinstance(n, (ast.List, ast.Tuple)) else [])
+                if isinstance(k, ast.Constant) and isinstance(k.value, str) and 0 < len(k.value) <= 24}
+        texts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.search(r"[\\^_]", n.value)]
+        if re.search(r"tex_to_color_map|substrings_to_isolate", body) and any(
+                re.search((r"\\[A-Za-z]*" if k[0].isalpha() else r"\\") + re.escape(k) + r"|[\^_]" + re.escape(k), t)
+                or re.fullmatch(r"\\[A-Za-z]+", k) and re.search(re.escape(k) + "[A-Za-z]", t) for k in keys for t in texts):
+            self.helpers.add("whole_commands")
+            self.imports.add("import re")
 
     # ---- statements
     def t(self, node: ast.AST) -> str:
@@ -532,9 +812,10 @@ class _Translator:
         return self._parents
 
     def drop(self, stmt: ast.stmt) -> str:
-        """Comment a statement out; the first of a block that loses them all keeps the block with ``pass``."""
+        """Comment a statement out; the last of a block that loses them all keeps the block with ``pass``."""
         group = self._body_of(stmt)
-        return self.comment_out(stmt, alone=group[0] is stmt and all(s is stmt or self.window_only(s) for s in group))
+        self.dropped.add(id(stmt))
+        return self.comment_out(stmt, alone=group[-1] is stmt and all(id(s) in self.dropped for s in group))
 
     def window_only(self, stmt: ast.stmt) -> bool:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
@@ -603,6 +884,7 @@ class _Translator:
             self.gone -= {t.id for t in stmt.targets if isinstance(t, ast.Name)}
         if three_d and any(self._is_frame(x) for x in ast.walk(stmt)) and not hasattr(stmt, "body"):
             self.lose("Some uses of the 3D camera's frame have no equivalent and are commented out")
+            self.gone |= {x.id for x in ast.walk(stmt) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
             return self.drop(stmt)
         return self.copy(stmt)
 
@@ -637,6 +919,9 @@ class _Translator:
             for b in c.bases:
                 if b in self.classes:
                     bases.append(b)
+                    continue
+                if b in library().scenes and b not in self.defined:
+                    bases += [b] + (["ThreeDScene"] if c.three_d else ["MovingCameraScene"] if c.frame else [])
                     continue
                 known = b in _SCENES or isinstance(getattr(self.m, b, None), type)
                 if not known:
@@ -695,6 +980,13 @@ class _Translator:
                                 names |= {k.value for k in x.value.keys if isinstance(k, ast.Constant)}
             for cls in (self.m.Scene, self.m.MovingCameraScene, self.m.ThreeDScene):
                 names |= set(dir(cls))
+            lib, todo = library(), [b for c in self.classes.values() for b in c.bases]
+            while todo:  # what 3Blue1Brown's scene classes have, which the library has too
+                b = todo.pop()
+                if b in lib.scenes:
+                    names |= lib.scenes[b]
+                    todo += lib.bases[b]
+            names |= lib.scene_methods
             for c in self.classes.values():
                 for b in c.bases:
                     if isinstance(getattr(self.m, b, None), type):
@@ -747,7 +1039,7 @@ class _Translator:
             else:
                 out.append(self.t(a))
             i += 1
-        rest_kw = [f"{k}={v}" if k else f"**{v}" for k, v in kw]
+        rest_kw = [_kw(k, v) for k, v in kw]
         if camera:
             moves = [f"{k}={v}" for k, v in camera.items()]
             added = [f"added_anims=[{', '.join(out)}]"] if out else []
@@ -926,20 +1218,74 @@ class _Translator:
             return "TransformMatchingShapes" if self.modern else None
         if node.id == "Tex" and not self.modern:
             return None
-        return _RENAME.get(node.id)
+        new = _RENAME.get(node.id)
+        if new and "config." in new and "config" in self.defined:  # the file has a variable of that name
+            self.imports.add("from manim import config as video_config")
+            new = new.replace("config.", "video_config.")
+        return new
 
     def x_Attribute(self, node: ast.Attribute) -> str | None:
+        if node.attr == "t_range" and isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Name) and node.value.id != "self":
+            v = node.value.id
+            return f"np.array([{v}.t_min, {v}.t_max, {v}.t_step])"
         if self._is_frame(node):
             return "self.camera.frame"
         if node.attr in _METHOD and node.attr not in self.own_methods() and isinstance(node.ctx, ast.Load):
             return f"{self.t(node.value)}.{_METHOD[node.attr]}"  # passed as a function
         return None
 
+    def _glyph_text(self, node: ast.AST) -> bool:
+        """Whether ``node`` is an equation of the current ManimGL, whose parts are its characters."""
+        if not self.modern:
+            return False
+        if isinstance(node, ast.Name) and node.id == "self":
+            return bool(self.cls and not self.cls.scene and set(self.cls.bases) & {"Tex", "TexText"})
+        key = ast.dump(node) if isinstance(node, (ast.Name, ast.Attribute)) else None
+        if key is None:
+            return False
+        if not hasattr(self, "_tex_vars"):
+            kinds: dict[str, set[bool]] = {}
+            for n in ast.walk(self.tree):
+                if isinstance(n, ast.Assign):
+                    for t in n.targets:
+                        for e, v in zip(t.elts, n.value.elts) if isinstance(t, ast.Tuple) and isinstance(n.value, ast.Tuple) and len(t.elts) == len(n.value.elts) else [(t, n.value)]:
+                            v0 = v
+                            while isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr not in ("copy", "get_tex"):
+                                v = v.func.value
+                            is_tex = isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in ("Tex", "TexText") and v.func.id not in self.defined
+                            for x in ast.walk(e):
+                                if isinstance(x, (ast.Name, ast.Attribute)) and isinstance(x.ctx, ast.Store):
+                                    kinds.setdefault(ast.dump(x), set()).add(is_tex and x is e and v0 is not None)
+                elif isinstance(n, (ast.For, ast.comprehension)):
+                    for x in ast.walk(n.target):
+                        if isinstance(x, ast.Name):
+                            kinds.setdefault(ast.dump(x), set()).add(False)
+                elif isinstance(n, ast.arg):
+                    kinds.setdefault(ast.dump(ast.Name(n.arg, ast.Store())), set()).add(False)
+            self._tex_vars = {k for k, v in kinds.items() if v == {True}}
+        return key.replace("ctx=Load())", "ctx=Store())") in self._tex_vars or key in self._tex_vars or \
+            (key[: key.rindex("Load()")] + "Store())" if key.endswith("ctx=Load())") else "") in self._tex_vars
+
+    def _parts(self, node: ast.AST) -> str:
+        self.helpers.add("characters_of")
+        return f"characters_of({self.t(node)})"
+
+    def x_Starred(self, node: ast.Starred) -> str | None:
+        return f"*{self._parts(node.value)}" if isinstance(node.ctx, ast.Load) and self._glyph_text(node.value) else None
+
     def x_Subscript(self, node: ast.Subscript) -> str | None:
         """``equation["x"]``: the parts of an equation that show x."""
         key = node.slice
         base = node.value
         literal = isinstance(key, ast.Constant) and isinstance(key.value, str) or isinstance(key, ast.JoinedStr)
+        if not literal and isinstance(node.ctx, ast.Load) and (isinstance(key, ast.Name) and key.id in self._texts() or isinstance(key, ast.Call)
+                                                               and isinstance(key.func, ast.Attribute) and key.func.attr in ("strip", "lower", "upper", "replace")
+                                                               or isinstance(key, ast.Attribute) and key.attr in ("text", "word", "tex", "string")):
+            self._string_keys()
+        if not literal and isinstance(node.ctx, ast.Load) and self._glyph_text(base) and isinstance(key, ast.Name) and key.id in self._loop_names():
+            self._string_keys()
+        if not literal and isinstance(node.ctx, ast.Load) and "strings_as_keys" not in self.helpers and self._glyph_text(base):
+            return f"{self._parts(base)}[{self.t(key)}]"
         if not literal or not isinstance(node.ctx, ast.Load):
             return None
         name = base.id if isinstance(base, ast.Name) else base.attr if isinstance(base, ast.Attribute) else None
@@ -947,6 +1293,37 @@ class _Translator:
             return None
         self.helpers.add("tex_parts")
         return f"tex_parts({self.t(base)}, {self.original(key)})"
+
+    def _string_keys(self) -> None:
+        self.helpers.add("strings_as_keys")
+        self.imports.add("import re")
+
+    def _loop_names(self) -> set[str]:
+        """Variables of loops over something other than a range, and arguments: they may hold text."""
+        if not hasattr(self, "_loops"):
+            self._loops = {x.id for n in ast.walk(self.tree) if isinstance(n, (ast.For, ast.comprehension)) and "range(" not in ast.unparse(n.iter)
+                           for x in ast.walk(n.target) if isinstance(x, ast.Name)} | {n.arg for n in ast.walk(self.tree) if isinstance(n, ast.arg)}
+        return self._loops
+
+    def _texts(self) -> set[str]:
+        """Variables that hold text: ``Os = R"\\Omega"``, ``for tex in ["x", "y"]``, ``t2c = {…}`` looped over."""
+        if not hasattr(self, "_text_names"):
+            def text(n: ast.AST) -> bool:
+                return isinstance(n, ast.Constant) and isinstance(n.value, str) or isinstance(n, ast.JoinedStr)
+
+            out: set[str] = set()
+            for n in ast.walk(self.tree):
+                if isinstance(n, ast.Assign) and text(n.value):
+                    out |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+                elif isinstance(n, ast.Assign) and isinstance(n.value, (ast.Tuple, ast.List)) and n.value.elts and all(map(text, n.value.elts)):
+                    out |= {e.id for t in n.targets if isinstance(t, (ast.Tuple, ast.List)) for e in t.elts if isinstance(e, ast.Name)}
+                elif isinstance(n, (ast.For, ast.comprehension)) and isinstance(n.target, ast.Name) and isinstance(n.iter, (ast.List, ast.Tuple, ast.Constant)) \
+                        and (text(n.iter) or getattr(n.iter, "elts", None) and all(map(text, n.iter.elts))):
+                    out.add(n.target.id)
+                elif isinstance(n, ast.arg) and n.arg in ("tex", "text", "word", "string", "symbol", "char"):
+                    out.add(n.arg)
+            self._text_names = out
+        return self._text_names
 
     def _holds_dict(self, name: str) -> bool:
         if not hasattr(self, "_dicts"):
@@ -995,7 +1372,7 @@ class _Translator:
         call = ast.copy_location(ast.Call(func=node.args[0], args=node.args[1:], keywords=node.keywords), node)
         make = self.constructor(node.args[0].id, call) if isinstance(node.args[0], ast.Name) and node.args[0].id not in self.defined else None
         if make is None or make.startswith("always_redraw"):
-            make = f"{args[0]}({', '.join(args[1:] + [f'{k}={v}' if k else f'**{v}' for k, v in kw])})"
+            make = f"{args[0]}({', '.join(args[1:] + [_kw(k, v) for k, v in kw])})"
         return f"always_redraw(lambda: {make})"
 
     def args_text(self, node: ast.Call, renames: dict[str, str | None]) -> tuple[list[str], list[tuple[str | None, str]], bool]:
@@ -1020,7 +1397,7 @@ class _Translator:
 
     def rebuild(self, head: str, node: ast.Call, args: list[str], kw: list[tuple[str | None, str]]) -> str:
         """A call written again with new arguments, one per line when it was written that way."""
-        parts = args + [f"{k}={v}" if k else f"**{v}" for k, v in kw]
+        parts = args + [_kw(k, v) for k, v in kw]
         text = self.original(node)
         inner = f"{head}({', '.join(parts)})"
         given = [*node.args, *(k.value for k in node.keywords)]
@@ -1049,15 +1426,50 @@ class _Translator:
                     stay.append(a)
             if moved:
                 args, kw, changed = stay, moved + kw, True
+        args, starred_now = self._spread(name, node, args)
+        changed = changed or starred_now
         special = getattr(self, f"c_{name}", None)
         if special:
             out = special(node, args, kw)
             if out is not None:
-                return out if isinstance(out, str) else self.rebuild(out[0], node, out[1], out[2])
+                if isinstance(out, str):
+                    return out
+                head, args, kw, changed = out[0], out[1], out[2], True
+        kw, after, left = self._taken(head, kw)
+        if left or after:
+            return self.rebuild(head, node, args, kw) + after
         if not changed:
             return None if head == name else head + self.copy(node)[len(self.original(node.func)):] if self.t(node.func) == self.original(node.func) \
                 else self._renamed_call(head, node)
         return self.rebuild(head, node, args, kw)
+
+    def _spread(self, name: str, node: ast.Call, args: list[str]) -> tuple[list[str], bool]:
+        """``VGroup(Dot(p) for p in points)``: ManimGL takes what a loop makes as it is; here it is spread out."""
+        if name in ("VGroup", "Group", "SGroup", "VGroup3D", "SurfaceGroup") and len(node.args) == 1:
+            one = node.args[0]
+            if isinstance(one, ast.GeneratorExp):
+                return [f"*[{args[0].strip()[1:-1] if args[0].strip().startswith('(') else args[0]}]"], True
+            if isinstance(one, (ast.ListComp, ast.List)) or isinstance(one, ast.Call) and isinstance(one.func, ast.Name) and one.func.id in ("map", "list", "zip", "reversed", "filter", "sorted"):
+                return [f"*{args[0]}"], True
+        return args, False
+
+    def _taken(self, head: str, kw: list[tuple[str | None, str]]) -> tuple[list[tuple[str | None, str]], str, bool]:
+        """(the keyword arguments the class takes, what to call on the object for the others, whether any was left out)."""
+        cls = getattr(self.m, head, None) if head.isidentifier() and head not in self.defined else None
+        takes = _accepted(cls) if isinstance(cls, type) else None
+        if takes is None:
+            return kw, "", False
+        kept, after, left = [], "", False
+        for k, v in kw:
+            if k is None or k in takes:
+                kept.append((k, v))
+            elif k in ("height", "width") and issubclass(cls, self.m.Mobject):
+                after += f".scale_to_fit_{k}({v})" if v != "None" else ""
+                left = True
+            else:
+                left = True
+                self.lose(f"{head} doesn't take `{k}` in this manim: it is left out")
+        return kept, after, left
 
     def _renamed_call(self, head: str, node: ast.Call) -> str:
         """The call with only its name changed: the rest of its text as written."""
@@ -1067,6 +1479,73 @@ class _Translator:
         return head + self.fill(rest, fb, b)
 
     # particular classes: (name, positional arguments, keyword arguments) or the whole text
+    def c_ComplexPlane(self, node, args, kw):
+        return "ComplexPlane", [], [*zip(("x_range", "y_range"), args), *kw] if args and not any(a.startswith("*") for a in args) else ("ComplexPlane", args, kw)[2]
+
+    def c_ArrowTip(self, node, args, kw):
+        turn = next((v for k, v in kw if k == "angle"), None)
+        rest = [(k, v) for k, v in kw if k in ("fill_opacity", "stroke_width", "length", "color")]
+        return f"ArrowTriangleFilledTip({', '.join(_kw(k, v) for k, v in rest)})" + (f".rotate({turn} - PI)" if turn else "")
+
+    def c_BarChart(self, node, args, kw):
+        d = dict(kw)
+        top = d.pop("max_value", None)
+        out = [(k, v) for k, v in d.items() if k not in ("n_ticks", "tick_width", "label_y_axis", "y_axis_label_height", "bar_label_scale_val", "include_x_ticks")]
+        return "BarChart", args or ["[0.3, 0.6, 0.9]"], [*out, *([("y_range", f"[0, {top}, {top} / 4]")] if top else [])]
+
+    def _traced(self, name, node, args, kw):
+        """The path of an object: Community Edition asks for the function that says where it is."""
+        a = node.args[0] if node.args else None
+        if isinstance(a, (ast.Name, ast.Subscript, ast.Attribute)) and not (isinstance(a, ast.Attribute) and a.attr.startswith("get_")) \
+                and not (isinstance(a, ast.Name) and any(isinstance(n, ast.FunctionDef) and n.name == a.id for n in ast.walk(self.tree))):
+            return name, [f"{args[0]}.get_center", *args[1:]], kw
+        return None
+
+    def c_TracedPath(self, node, args, kw):
+        return self._traced("TracedPath", node, args, kw)
+
+    def c_TracingTail(self, node, args, kw):
+        return self._traced("TracedPath", node, args, kw)
+
+    def c_ValueTracker(self, node, args, kw):
+        return ("ArrayTracker", args, kw) if node.args and self._many(node.args[0]) else None
+
+    def c_ComplexValueTracker(self, node, args, kw):
+        return self.c_ValueTracker(node, args, kw)
+
+    def c_Code(self, node, args, kw):
+        drop = ("alignment", "font", "font_size", "code_style")
+        out = [(k, v) for k, v in kw if k not in drop]
+        size = next((v for k, v in kw if k == "font_size"), None)
+        if size:
+            out.append(("paragraph_config", f'{{"font_size": {size}}}'))
+        return "Code", [], [*([("code_string", args[0])] if args else []), *out]
+
+    def c_color_gradient(self, node, args, kw):
+        return "color_gradient", args, [(k, v) for k, v in kw if k != "interp_by_hsl"]
+
+    def _here(self, name: str, kinds: tuple[str, ...]) -> bool:
+        folders = (Path(self.path).parent if self.path else Path("."), Path("."), Path("assets"))
+        return any((d / f"{name}{x}").is_file() for d in folders for x in ("", *kinds))
+
+    def _file(self, name, node, args, kw, kinds):
+        """A picture given by a name whose file isn't here: a labelled frame of its size holds its place."""
+        first = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg in ("file_name", "filename")), None)
+        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            return None
+        if self._here(first.value, kinds):
+            return None
+        self.note(f"The file “{first.value}” isn't here: a labelled frame stands in for it. Put the file next to your project and use {name}(…) again.")
+        self.helpers.add("MissingPicture")
+        size = [(k, v) for k, v in kw if k in ("height", "width")]
+        return f"MissingPicture({', '.join([repr(Path(first.value).name), *(_kw(k, v) for k, v in size)])})"
+
+    def c_ImageMobject(self, node, args, kw):
+        return self._file("ImageMobject", node, args, kw, (".png", ".jpg", ".jpeg", ".gif"))
+
+    def c_SVGMobject(self, node, args, kw):
+        return self._file("SVGMobject", node, args, kw, (".svg",))
+
     def c_Axes(self, node, args, kw):
         return self._axes("Axes", node, args, kw, [(-8, 8), (-4, 4)])
 
@@ -1076,6 +1555,10 @@ class _Translator:
     def _axes(self, name, node, args, kw, defaults):
         """ManimGL's axes are one unit per unit unless a size is given, and have no arrow tips."""
         given = dict(kw)
+        if None in given:  # Axes(**self.axes_config): what it holds is known when the scene runs
+            self.helpers.add("axes_options")
+            named = [*zip(("x_range", "y_range", "z_range"), args)] + kw
+            return name, [], [(None, f"axes_options({name}, {', '.join(_kw(k, v) for k, v in named)})")]
         nodes = {k.arg: k.value for k in node.keywords}
         unit = _number(nodes.get("unit_size")) or 1
         kw = [(k, v) for k, v in kw if k != "unit_size"]
@@ -1141,11 +1624,11 @@ class _Translator:
 
     def c_ShowCreationThenFadeOut(self, node, args, kw):
         a = ", ".join(args)
-        return f"Succession(Create({a}), FadeOut({a}){''.join(f', {k}={v}' for k, v in kw)})"
+        return f"Succession(Create({a}), FadeOut({a}){''.join(', ' + _kw(k, v) for k, v in kw)})"
 
     def c_FlashUnder(self, node, args, kw):
         color = next((v for k, v in kw if k == "color"), "YELLOW")
-        rest = "".join(f", {k}={v}" for k, v in kw if k not in ("color", "buff"))
+        rest = "".join(", " + _kw(k, v) for k, v in kw if k not in ("color", "buff"))
         return f"ShowPassingFlash(Underline({', '.join(args)}, color={color}){rest})"
 
     def c_FlashAround(self, node, args, kw):
@@ -1168,7 +1651,7 @@ class _Translator:
         self.helpers.add("GlowDot")
         d = dict(kw)
         points = args[0] if args else d.get("points", "[ORIGIN]")
-        look = "".join(f", {k}={v}" for k, v in kw if k in ("radius", "color", "glow_factor", "opacity"))
+        look = "".join(", " + _kw(k, v) for k, v in kw if k in ("radius", "color", "glow_factor", "opacity"))
         return f"VGroup(*[GlowDot(p{look}) for p in {points}])"
 
     def c_Prism(self, node, args, kw):
@@ -1225,7 +1708,7 @@ class _Translator:
         mob, method = node.args[0].value, node.args[0].attr
         call = ast.Call(func=node.args[0], args=node.args[1:], keywords=node.keywords)
         given = [_called(n, a) if called else a for n, a in zip(node.args[1:], args[1:])]
-        return f"{self.t(mob)}.add_updater(lambda m: m{self.method_text(method, call, given, [f'{k}={v}' for k, v in kw])})"
+        return f"{self.t(mob)}.add_updater(lambda m: m{self.method_text(method, call, given, [_kw(k, v) for k, v in kw])})"
 
     def c_TransformMatchingTex(self, node, args, kw):
         """ManimGL matches equal pieces of the two equations by itself; Community Edition's TransformMatchingTex only
@@ -1254,13 +1737,25 @@ class _Translator:
                 args, kw, _ = self.args_text(node, _METHOD_KW["wait"])
                 return self.rebuild("self.wait", node, args, kw)
             return None
-        if name in self.own_methods():
+        if name in self.own_methods() and not (isinstance(f.value, ast.Attribute) and f.value.attr in ("always", "f_always")):
             return None
+        if name in ("add", "add_to_back") and len(node.args) == 1 and isinstance(node.args[0], ast.GeneratorExp) and not node.keywords:
+            made = self.t(node.args[0]).strip()
+            return f"{self.t(f.value)}.{name}(*[{made[1:-1] if made.startswith('(') else made}])"
+        if name in ("c2p", "coords_to_point") and len(node.args) == 1 and isinstance(node.args[0], ast.Starred) \
+                and isinstance(node.args[0].value, ast.Attribute) and node.args[0].value.attr == "T":
+            self.helpers.add("rows_of_points")
+        if name in ("c2p", "coords_to_point", "n2p", "number_to_point") and any(self._many(a) for a in node.args):
+            self.helpers.add("rows_of_points")
+        if name in ("get_tex", "get_text") and any(k.arg not in ("buff", None) for k in node.keywords) and node.args:
+            self.helpers.add("brace_label")
+            args, kw, _ = self.args_text(node, _TEX_KW)
+            return f"label_of_brace({', '.join([self.t(f.value), 'MathTex' if name == 'get_tex' else 'Tex', *args, *(_kw(k, v) for k, v in kw)])})"
         # m.f_always.move_to(f) / m.always.next_to(x, UP)
         if isinstance(f.value, ast.Attribute) and f.value.attr in ("always", "f_always"):
             args, kw, _ = self.args_text(node, _METHOD_KW.get(name, {}))
             given = [_called(n, a) if f.value.attr == "f_always" else a for n, a in zip(node.args, args)]
-            return f"{self.t(f.value.value)}.add_updater(lambda m: m{self.method_text(name, node, given, [f'{k}={v}' for k, v in kw])})"
+            return f"{self.t(f.value.value)}.add_updater(lambda m: m{self.method_text(name, node, given, [_kw(k, v) for k, v in kw])})"
         if name == "set_anim_args":  # x.animate.shift(UP).set_anim_args(run_time=2)
             return self._anim_args(f, node)
         if name in _NO_EFFECT:
@@ -1273,7 +1768,7 @@ class _Translator:
                     self.after.setdefault(id(self.stmt), []).append(f"self.camera.add_fixed_in_frame_mobjects({self.stmt.targets[0].id})")
             return self.t(f.value)
         args, kw, changed = self.args_text(node, _METHOD_KW.get(name, {}))
-        kws = [f"{k}={v}" if k else f"**{v}" for k, v in kw]
+        kws = [_kw(k, v) for k, v in kw]
         whole = self._whole_method(name, f, node, args, kw)
         if whole is not None:
             return whole
@@ -1307,17 +1802,23 @@ class _Translator:
             grid = f"VGroup(*[{self._copies(f.value)} for _ in range({count})]).arrange_in_grid(rows={rows}, cols={cols}"
             grid += f", buff={d['buff']}" if "buff" in d else ""
             return grid + ")" + "".join(f".scale_to_fit_{k}({d[k]})" for k in ("height", "width") if k in d)
+        if name in ("match_x", "match_y", "match_z") and len(node.args) in (1, 2) and isinstance(node.args[0], ast.Call) and isinstance(node.args[0].func, ast.Attribute) \
+                and re.match(r"get_(top|bottom|left|right|center|start|end|corner|edge_center|origin)$|c2p|n2p|pfp|i2gp|coords_to_point|number_to_point|point_from", node.args[0].func.attr):
+            return f"{self.t(f.value)}.set_{name[-1]}({args[0]}[{'xyz'.index(name[-1])}]{''.join(', ' + a for a in args[1:])})"
+        if name == "add_coordinates" and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.ListComp, ast.BinOp)):
+            inner = args[0] if isinstance(node.args[0], (ast.List, ast.ListComp)) else f"({args[0]})"
+            return f"{self.t(f.value)}.add_coordinates({', '.join(['*' + inner, *(_kw(k, v) for k, v in kw)])})" if self._complex(f.value) or re.search(r"\d ?\*? ?1?j\b", inner) else None
         if name in ("get_v_line_to_graph", "get_h_line_to_graph") and len(args) >= 2:
             axes = self.t(f.value)
             line = "get_vertical_line" if "_v_" in name else "get_horizontal_line"
-            rest = "".join(f", {k}={v}" for k, v in kw)
+            rest = "".join(", " + _kw(k, v) for k, v in kw)
             return f"{axes}.{line}({axes}.i2gp({args[0]}, {args[1]}){rest})"
         if name == "get_tangent_line" and args:
             self.helpers.add("tangent_line")
-            return f"tangent_line({self.t(f.value)}, {', '.join(args + [f'{k}={v}' for k, v in kw])})"
+            return f"tangent_line({self.t(f.value)}, {', '.join(args + [_kw(k, v) for k, v in kw])})"
         if name == "make_number_changeable" and args:
             self.helpers.add("changeable_number")
-            return f"changeable_number({self.t(f.value)}, {', '.join(args + [f'{k}={v}' for k, v in kw])})"
+            return f"changeable_number({self.t(f.value)}, {', '.join(args + [_kw(k, v) for k, v in kw])})"
         if name in ("get_parts_by_tex", "get_parts_by_text", "get_part_by_text", "select_parts", "select_part", "get_part_by_tex") and args:
             self.helpers.add("tex_parts")
             one = name in ("get_part_by_text", "select_part", "get_part_by_tex")
@@ -1327,6 +1828,33 @@ class _Translator:
             kind, dim = name.split("_")[1:]
             return f"{f.value.id}.scale_to_fit_{dim}({kind}({f.value.id}.{dim}, {args[0]}))"
         return None
+
+    def _complex(self, node: ast.AST) -> bool:
+        """Whether a variable holds a ComplexPlane, whose labels are given one by one."""
+        want = ast.unparse(node)
+        return any(isinstance(n, ast.Assign) and any(ast.unparse(t) == want for t in n.targets) and "ComplexPlane(" in ast.unparse(n.value) for n in ast.walk(self.tree))
+
+    def _many(self, node: ast.AST, seen: frozenset = frozenset()) -> bool:
+        """Whether an argument is a list of numbers rather than one."""
+        if isinstance(node, (ast.List, ast.ListComp)) or isinstance(node, ast.Call) and re.search(r"linspace|arange|array|zeros|ones", ast.unparse(node.func)):
+            return True
+        if isinstance(node, ast.Name) and node.id not in seen:
+            return bool(re.search(r"(?:^|_)(?:[xytzn]s|[xytz]_?(?:samples|values|vals)|samples|numbers|zeros|roots)$", node.id)) \
+                or any(self._many(v, seen | {node.id}) for v in self._values.get(node.id, []))
+        if isinstance(node, ast.BinOp):
+            return self._many(node.left, seen) or self._many(node.right, seen)
+        return isinstance(node, ast.Subscript) and ":" in ast.unparse(node.slice)
+
+    @functools.cached_property
+    def _values(self) -> dict[str, list[ast.expr]]:
+        """What each variable of the file is given."""
+        out: dict[str, list[ast.expr]] = {}
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Assign):
+                for t in n.targets:
+                    if isinstance(t, ast.Name):
+                        out.setdefault(t.id, []).append(n.value)
+        return out
 
     def _copies(self, node: ast.AST) -> str:
         """The expression that makes one copy: a constructor makes a new object each time."""
@@ -1343,6 +1871,8 @@ class _Translator:
         def without(*keys: str) -> list[str]:
             return [k for k in kws if k.split("=", 1)[0] not in keys]
 
+        if name in ("set_width", "set_height", "set_shape") and (any(k.startswith("**") for k in kws) or any(a.startswith("*") for a in args)):
+            return f".{name}({', '.join(args + kws)})"
         if name in ("set_width", "set_height", "set_depth"):
             stretch = given("stretch") or (args[1] if len(args) > 1 else None)
             dim = name[4:]
@@ -1378,11 +1908,35 @@ class _Translator:
             return ".move_to(ORIGIN).scale_to_fit_height(config.frame_height)"
         if name == "set_submobjects":
             return f".set(submobjects=list({', '.join(args)}))"
+        if name in ("add_coordinate_labels",) and (given("x_values") or given("y_values")):
+            args = [given("x_values") or "None", given("y_values") or "None"]
+            kws = without("x_values", "y_values")
         if name in ("add_coordinate_labels",) and args:
             return f".add_coordinates({', '.join(args)})"
         if name == "make_smooth":
             return ".make_smooth()"
         return f".{_METHOD.get(name, name)}({', '.join(args + kws)})"
+
+
+def _kw(name: str | None, value: str) -> str:
+    return f"{name}={value}" if name else f"**{value}"
+
+
+@functools.lru_cache(maxsize=None)
+def _accepted(cls: type) -> frozenset[str] | None:
+    """The keyword arguments a class of manim takes, its own and its bases'; None when that can't be told."""
+    out: set[str] = set()
+    for k in cls.__mro__:
+        if k is object or "__init__" not in k.__dict__:
+            continue
+        try:
+            params = inspect.signature(k.__init__).parameters.values()
+        except (TypeError, ValueError):
+            return None
+        out |= {p.name for p in params if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+        if not any(p.kind is p.VAR_KEYWORD for p in params):
+            break
+    return frozenset(out - {"self"})
 
 
 def outer_class(node: ast.ClassDef) -> _Class:
@@ -1411,7 +1965,7 @@ def check_tables() -> list[str]:
     from .catalog import manim
 
     m = manim()
-    missing = [v for v in set(_RENAME.values()) if v.isidentifier() and v != "1" and not hasattr(m, v)]
+    missing = [v for v in set(_RENAME.values()) if v.isidentifier() and v != "1" and not hasattr(m, v) and v not in library().names]
     cls = [m.VMobject, m.Axes, m.NumberPlane, m.Rectangle, m.MathTex, m.ValueTracker, m.NumberLine]
     missing += [v for v in set(_METHOD.values()) if not any(hasattr(c, v) and callable(inspect.getattr_static(c, v, None)) for c in cls)]
     return sorted(missing)

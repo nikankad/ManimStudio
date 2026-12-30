@@ -671,6 +671,11 @@ def top_lines(doc: dict, plan: construct.Plan, preview: bool, latex: bool) -> li
         out.extend((raw, ref) for raw in (text.splitlines() or [""]))
 
     cfg = doc.get("config", {})
+    header = (doc.get("header") or "").rstrip()
+    future = re.findall(r"^from __future__ import [^\n(]+$", header, re.M)
+    for line in future:  # Python wants these first
+        emit(line)
+        header = header.replace(line, "", 1).strip("\n")
     emit("from manim import *")
     if plan.uses_terms:
         emit(construct.TERMS_IMPORT)
@@ -696,7 +701,6 @@ def top_lines(doc: dict, plan: construct.Plan, preview: bool, latex: bool) -> li
         emit("")
         emit("")
         emit(comp.source.rstrip("\n"), ("header", "defs"))
-    header = (doc.get("header") or "").rstrip()
     gap = bool(comp.source)  # after the definitions' functions: two blank lines, as Python is written
     if header:
         emit("")

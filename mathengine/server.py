@@ -332,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
     def _import_file(self, path: str) -> dict:
         """A manim .py file opens as a new, unsaved project made from its code."""
         with self.app.manim_lock:
-            res = importer.import_code(Path(path).expanduser().read_text(encoding="utf-8"))
+            res = importer.import_code(Path(path).expanduser().read_text(encoding="utf-8"), path=path)
         self.app.project_path = None
         return {"doc": res.doc, "path": None, "imported": path, "notes": res.notes, "scenes": res.scenes, "translated": res.translated}
 
