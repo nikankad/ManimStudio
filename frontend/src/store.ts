@@ -23,7 +23,7 @@ export interface AppState {
   path: string | null;
   dirty: boolean;
   selection: Selection;
-  partBox: { object: string; box: [number, number, number, number]; whole: [number, number, number, number] } | null; // a part pointed at in Properties (and all of its object), as created: outlined on the canvas
+  partBox: { object: string; expr: string; box: [number, number, number, number]; whole: [number, number, number, number] } | null; // a part pointed at in Properties (and all of its object), as created: outlined on the canvas
   time: number;
   frame: RunResult | null;
   frameAt: { doc: SceneDoc; time: number } | null; // what the frame shown was drawn for
@@ -1434,6 +1434,11 @@ export function commitTransform(id: string, t: TransformDelta, center: Center | 
     updateDoc((d) => applyTransform(d.objects.find((x) => x.id === id)!, t, center));
     return;
   }
+  recordTransform(obj.name, t, center);
+}
+
+/** Record mode: what a drag did to `name` (an object, or a part of one) becomes an .animate clip at the playhead. */
+export function recordTransform(name: string, t: TransformDelta, center: Center | null) {
   let chain = '';
   const at = (i: 0 | 1) => fmt(snapV(center![i] + (t.move?.[i] ?? 0)));
   if ((t.move || t.lift) && center) chain = `.move_to(np.array([${at(0)}, ${at(1)}, ${fmt((center[2] ?? 0) + (t.lift ?? 0))}]))`;
@@ -1445,13 +1450,13 @@ export function commitTransform(id: string, t: TransformDelta, center: Center | 
   // Re-dragging right after recording a move edits that move instead of stacking another one.
   const lay = docLayout();
   const existing = chain.startsWith('.move_to(')
-    ? state.doc.timeline.flatMap((s) => [...walk(s.anims)]).find((a) => a.cls === 'animate' && a.target === obj.name && a.chain?.startsWith('.move_to(') && Math.abs((lay.anims.get(a.id)?.end ?? -1) - time) < 1e-3)
+    ? state.doc.timeline.flatMap((s) => [...walk(s.anims)]).find((a) => a.cls === 'animate' && a.target === name && a.chain?.startsWith('.move_to(') && Math.abs((lay.anims.get(a.id)?.end ?? -1) - time) < 1e-3)
     : undefined;
   if (existing) {
     updateDoc((d) => void (findAnim(d, existing.id)!.anim.chain = chain));
     return;
   }
-  const a: Anim = { ...newAnim('animate', obj.name), chain };
+  const a: Anim = { ...newAnim('animate', name), chain };
   let start = time;
   updateDoc((d) => void (start = placeAt(d, [a], { start: time })));
   setState({ time: frameSnap(start + 1) });

@@ -9,6 +9,7 @@ import { closing, evalNumber, evalVector, fmtNum, splitTop } from './pyparse';
 import {
   EPS, findAnim, isMeasured, landing, layout, newAnim, numSrc, placeSteps, playStep, removeIds, setAnimDuration,
   ensureDefined, isClause, waitStep, walk, type Layout,
+  rootName,
 } from './timeline';
 import { writeLook } from './look';
 import { atXY } from './geometry';
@@ -31,7 +32,14 @@ export const CHANNELS: { id: Channel; label: string; unit?: string }[] = [
  * a scale: 2 shows twice as much). It isn't an object of the document, so it starts at the centre at scale 1. */
 export const CAMERA_NAME = 'self.camera.frame';
 export const CAMERA: SceneObject = { id: 'camera', name: CAMERA_NAME, ctor: 'Camera', args: {}, pos: [0, 0], chain: '', scale: 1, rotation: 0 };
-const objectNamed = (doc: SceneDoc, name: string) => doc.objects.find((o) => o.name === name) ?? (name === CAMERA_NAME ? CAMERA : undefined);
+const objectNamed = (doc: SceneDoc, name: string) => doc.objects.find((o) => o.name === name) ?? (name === CAMERA_NAME ? CAMERA : partNamed(doc, name));
+
+/** A part of an object (`axes.x_axis`, `g[0]`) as something with keyframes of its own: how it is set up is its start. */
+export function partNamed(doc: SceneDoc, expr: string): SceneObject | undefined {
+  const root = rootName(expr);
+  const obj = root !== expr.trim() ? doc.objects.find((o) => o.name === root) : undefined;
+  return obj && { id: `${obj.id}:${expr}`, name: expr, ctor: '', args: {}, pos: null, chain: '', scale: 1, rotation: 0 };
+}
 const frameWidth = (doc: SceneDoc) => (8 * (doc.config?.pixel_width || 1920)) / (doc.config?.pixel_height || 1080);
 
 /** Chain methods that change a channel. abs: sets it; rel: changes it by an amount; other: changes it some other way (shown, not editable). */
@@ -383,7 +391,7 @@ export function valueBefore(keys: Key[], obj: SceneObject, channel: Channel, t: 
 const num = (v: number) => fmtNum(v);
 
 /** A point written the way `like` was: np.array([…]), […], or direction constants (`RIGHT * 2 + UP`). */
-function pointSrc(p: [number, number], like: string, z = 0): string {
+export function pointSrc(p: [number, number], like: string, z = 0): string {
   const t = like.trim();
   const xs = [num(p[0]), num(p[1]), num(z)];
   if (t.startsWith('np.array(')) return `np.array([${xs.join(', ')}])`;

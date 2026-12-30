@@ -24,24 +24,24 @@ _ONE = {"vertices": "vertex", "edges": "edge"}
 _SKIP = {"id_to_vgroup_dict", "submobjects", "target", "saved_state", "initial_state", "mobject", "original"}
 LIMIT = 200  # parts listed at once (a surface has hundreds of faces)
 
-_last: tuple[str, dict[str, Any], dict | None] | None = None  # the scene looked at last: (what it was, objects, error)
+_last: dict[bool, tuple[str, runtime.RunResult]] = {}  # the scenes looked at last, as made and at a time: what it was, the run
 
 
-def _objects(doc: dict, name: str) -> tuple[dict[str, Any], dict | None]:
-    """The scene's objects just before the first play or wait after ``name`` is made: as set up, not yet animated."""
-    global _last
-    key = hashlib.sha1(json.dumps([doc, name], sort_keys=True).encode()).hexdigest()
-    last = _last  # (another request can replace it meanwhile)
+def _objects(doc: dict, name: str, at: float | None = None) -> runtime.RunResult:
+    """The scene just before the first play or wait after ``name`` is made (as set up, not yet animated), or at a time."""
+    key = hashlib.sha1(json.dumps([doc, name if at is None else "", at], sort_keys=True).encode()).hexdigest()
+    last = _last.get(at is None)  # (another request can replace it meanwhile)
     if last is None or last[0] != key:
-        res = runtime.run(doc, float("inf"), render=False, until=name)
-        last = _last = (key, res.registry, res.error)
-    return last[1], last[2]
+        res = runtime.run(doc, float("inf"), render=False, until=name) if at is None else runtime.run(doc, at, render=False)
+        last = _last[at is None] = (key, res)
+    return last[1]
 
 
-def look(doc: dict, name: str, expr: str | None = None) -> dict:
+def look(doc: dict, name: str, expr: str | None = None, at: float | None = None) -> dict:
     """The part ``expr`` (``"axes.x_axis"``; default: the object itself) of the object ``name``: its class, how it
-    looks, and the parts it has."""
-    registry, error = _objects(doc, name)
+    looks, and the parts it has. ``at``: as it is at that time, and where the camera shows it (default: as it is made)."""
+    res = _objects(doc, name, at)
+    registry, error = res.registry, res.error
     if name not in registry:
         return {"ok": False, "error": (error or {}).get("message") or f"{name} isn't made in this scene"}
     m = runtime.manim()
@@ -54,12 +54,17 @@ def look(doc: dict, name: str, expr: str | None = None) -> dict:
         return {"ok": False, "error": f"{expr} is not something drawn (it is a {type(mob).__name__})"}
     named = {id(x): n for n, x in registry.items()}
     children = _children(mob, expr, m)
-    return {"ok": True, **_describe(mob, expr, "", named, name), "total": len(children), "whole": _box(registry[name]),
-            "parts": [_describe(c, e, label, named, name) for e, label, c in children[:LIMIT]]}
+    cam = res.turned_camera if at is not None else None
+    try:
+        center = [round(float(v), 4) for v in mob.get_center()]
+    except Exception:  # nothing to draw
+        center = None
+    return {"ok": True, **_describe(mob, expr, "", named, name, cam), "total": len(children), "whole": _box(registry[name], cam), "center": center,
+            "parts": [_describe(c, e, label, named, name, cam) for e, label, c in children[:LIMIT]]}
 
 
-def _describe(mob: Any, expr: str, label: str, named: dict[int, str], owner: str) -> dict:
-    out = {"expr": expr, "label": label, "cls": _class_name(mob), "look": look_of(mob), "box": _box(mob),
+def _describe(mob: Any, expr: str, label: str, named: dict[int, str], owner: str, cam: Any = None) -> dict:
+    out = {"expr": expr, "label": label, "cls": _class_name(mob), "look": look_of(mob), "box": _box(mob, cam),
            "count": len(mob.submobjects), "shapes": sum(1 for x in mob.get_family() if x.has_points())}
     other = named.get(id(mob))
     if other and other != owner:
@@ -76,11 +81,17 @@ def _class_name(mob: Any) -> str:
     return "VMobject"
 
 
-def _box(mob: Any) -> list[float] | None:
+def _box(mob: Any, cam: Any = None) -> list[float] | None:
+    """Where it is; with a turned 3D camera, where that shows it."""
     m = runtime.manim()
     try:
         if not any(x.has_points() for x in mob.get_family()):
             return None
+        if cam is not None:
+            info: dict = {"box": None}
+            runtime._as_seen(info, mob, cam)
+            if info["box"]:
+                return [round(float(v), 4) for v in info["box"]]
         a, b = mob.get_corner(m.DL), mob.get_corner(m.UR)
         return [round(float(v), 4) for v in (a[0], a[1], b[0], b[1])]
     except Exception:  # an unusual mobject: listed without a place

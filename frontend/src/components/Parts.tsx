@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { isRedraw } from '../construct';
-import { editPart, partStep, useParts } from '../parts';
+import { partNamed } from '../keyframes';
+import { editPart, partStep, usePartNow, useParts } from '../parts';
+import { rootName } from '../timeline';
 import { addAnimation, selectObjects, setState, toast, updateDoc, useSignature, useStore } from '../store';
 import type { PartInfo, PartsResult, SceneObject } from '../types';
 import { ChainEditor } from './Arguments';
+import { KeyframeChannels } from './Inspector';
 import { LookSection, lookOf } from './Look';
 import { colorHex } from './ParamField';
 import { Tip } from './Tip';
@@ -21,7 +24,7 @@ export function PartsSection({ obj, expr, info: { parts, total, whole } }: { obj
   if (!parts.length) return null;
   const changed = parts.filter((p) => partStep(doc, obj, p.expr));
   const listed = all || parts.length <= FEW + 1 ? parts : [...new Set([...parts.slice(0, FEW), ...changed])];
-  const hover = (p: PartInfo | null) => setState({ partBox: p?.box && whole ? { object: obj.id, box: p.box, whole } : null });
+  const hover = (p: PartInfo | null) => setState({ partBox: p?.box && whole ? { object: obj.id, expr: p.expr, box: p.box, whole } : null });
   return (
     <section className="parts">
       <h4><Tip tip={{ title: 'Parts', text: 'What it is made of. Click a part to change how it looks, or call any method on it; hover to see where it is.', notes: [`In the code: ${parts[0].expr}.set_color(RED)`] }}>Parts</Tip> <span className="muted">{total}</span></h4>
@@ -82,6 +85,15 @@ export function trail(name: string, expr: string): { expr: string; text: string 
   return out;
 }
 
+/** The keyframes of a part: `axes.x_axis.animate.shift(UP)`, and new ones at the playhead. */
+export function PartKeyframes({ expr, clip }: { expr: string; clip?: string }) {
+  const doc = useStore((s) => s.doc);
+  const obj = partNamed(doc, expr);
+  const owner = doc.objects.find((o) => o.name === rootName(expr));
+  const now = usePartNow(obj && owner, expr);
+  return obj && owner ? <KeyframeChannels obj={obj} clip={clip} part={{ owner: owner.id, center: now?.center }} /> : null;
+}
+
 /** A part of an object: how it looks, its methods, its own parts, and animations of just it. */
 export function PartInspector({ obj, part }: { obj: SceneObject; part: string }) {
   const info = useParts(obj.name, part);
@@ -105,6 +117,7 @@ export function PartInspector({ obj, part }: { obj: SceneObject; part: string })
       <LookSection {...lookOf(holder, [], edit)} drawn={info?.look} vector={sig?.vector ?? true} />
       <ChainEditor title="Methods" cls={cls} chain={holder.chain} placeholder=".shift(UP)" onChange={(v) => edit((h) => void (h.chain = v), 'chain')} />
       {info && <PartsSection key={part} obj={obj} expr={part} info={info} />}
+      <PartKeyframes expr={part} />
       <section>
         <h4>Animate this part at the playhead</h4>
         <div className="chips">

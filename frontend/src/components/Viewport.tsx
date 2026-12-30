@@ -3,7 +3,7 @@ import { currentActions, type Action } from '../actions';
 import { FOLLOW_KINDS, geoType, graphAxes, isCoupled, isFollow, isRedraw, literal, ownsPosition, soleParam, standsAlone } from '../construct';
 import { cameraAt, is3D, moveCamera, setCamera } from '../camera';
 import { dist, dragHandle, freeShape, handlesOf, isClosed, nearestOnPath, nearestOnSegment, pathCode, shapeCenter, simplify, writeShape, type Shape } from '../geometry';
-import { useParts } from '../parts';
+import { commitPart, previewPart, usePartNow } from '../parts';
 import { onLevel, raised, seen } from '../view3d';
 import { meetSnaps, type MeetSnap } from '../intersect';
 import {
@@ -21,6 +21,7 @@ type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'rot'
 
 interface Drag {
   id: string;
+  part?: string; // a part of it, as code
   handle: Handle;
   start: [number, number];
   center: Center;
@@ -293,8 +294,8 @@ export function Viewport() {
   // what the selected object is made of, to click into it
   const selectedPart = selection?.kind === 'object' ? selection.part : undefined;
   const looking = tool === 'select' && selObj && !playing && !isRedraw(selObj) && !/ValueTracker/.test(selObj.ctor) ? selObj.name : '';
-  const top = useParts(looking);
-  const partInside = useParts(selectedPart ? looking : '', selectedPart ?? looking);
+  const top = usePartNow(looking ? selObj : undefined, looking);
+  const partInside = usePartNow(selectedPart && looking ? selObj : undefined, selectedPart ?? looking);
   const inside = selectedPart ? partInside : top;
   const deeperRef = useRef(false);
   const chosen = selectedPart && partInside?.box && partInside.whole && selectedId ? { object: selectedId, box: partInside.box, whole: partInside.whole } : null;
@@ -414,6 +415,16 @@ export function Viewport() {
   };
 
   // ------------------------------------------------------------ whole-object transforms (existing)
+
+  /** Drag the selected part: as it is from the start, or (recording) an animation of it. */
+  const beginPartDrag = (e: React.PointerEvent, handle: Handle) => {
+    if (!chosen || !selectedPart) return;
+    e.stopPropagation();
+    const svg = (e.currentTarget as Element).closest('svg')!;
+    svg.setPointerCapture(e.pointerId);
+    const b = chosen.box, c = partInside?.center;
+    setDrag({ id: chosen.object, part: selectedPart, handle, start: localPoint(e, svg), center: c ? (Math.abs(c[2]) > 1e-3 ? c : [c[0], c[1]]) : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], box: b, delta: {}, moved: false });
+  };
 
   const beginDrag = (e: React.PointerEvent, info: ObjInfo, handle: Handle) => {
     e.stopPropagation();
@@ -752,7 +763,10 @@ export function Viewport() {
     }
     const delta = computeDelta(drag, p, e.shiftKey);
     const moved = drag.moved || Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) > 0.03;
-    if (moved && JSON.stringify(delta) !== JSON.stringify(drag.delta)) previewTransform(drag.id, delta, drag.center);
+    if (moved && JSON.stringify(delta) !== JSON.stringify(drag.delta)) {
+      if (drag.part) previewPart(drag.id, drag.part, delta);
+      else previewTransform(drag.id, delta, drag.center);
+    }
     setDrag({ ...drag, delta, moved });
   };
 
@@ -792,7 +806,8 @@ export function Viewport() {
       }
       setGeoDrag(null);
     }
-    if (drag?.moved) commitTransform(drag.id, drag.delta, drag.center);
+    if (drag?.moved && drag.part) commitPart(drag.id, drag.part, drag.delta, drag.center);
+    else if (drag?.moved) commitTransform(drag.id, drag.delta, drag.center);
     else if (drag) {
       setState({ previewDoc: null });
       if (deeperRef.current) goInto(localPoint(e, e.currentTarget));
@@ -803,7 +818,7 @@ export function Viewport() {
 
   /** Another click on the selected object: the part of it under the pointer, then the part of that one. */
   const goInto = (p: Pt) => {
-    if (!selObj || !selInfo?.box || view) return;
+    if (!selObj || !selInfo?.box) return;
     const under = (info: typeof inside) => {
       if (!info?.whole) return undefined;
       const from = info.whole, to = selInfo.box!;
@@ -854,7 +869,7 @@ export function Viewport() {
 
   // ------------------------------------------------------------ render
 
-  const handles = tool === 'select' ? geoHandles(selObj, selInfo) : [];
+  const handles = tool === 'select' && !chosen ? geoHandles(selObj, selInfo) : [];
   const draftPts = draft?.points.map((s) => s.pt) ?? [];
   const live = cursor?.pt;
   const diag = frame?.diagnostics?.find((d) => d.id === selectedId && d.kind === 'object');
@@ -940,8 +955,9 @@ export function Viewport() {
               ) : (
                 <Handles
                   name={selInfo.name}
-                  box={drag?.id === selInfo.id ? dragBox(drag) : selInfo.box!}
-                  rotation={drag?.id === selInfo.id ? drag.delta.rotate ?? 0 : 0}
+                  bare={!!chosen}
+                  box={drag?.id === selInfo.id && !drag.part ? dragBox(drag) : selInfo.box!}
+                  rotation={drag?.id === selInfo.id && !drag.part ? drag.delta.rotate ?? 0 : 0}
                   toPx={toPx}
                   moveOnly={!!selObj && isFollow(selObj)}
                   turned={!!view}
@@ -949,6 +965,10 @@ export function Viewport() {
                   onDown={(e, h) => { deeperRef.current = h === 'move' && !selInfo.parts?.length; beginDrag(e, selInfo, h); }}
                 />
               )
+            )}
+            {tool === 'select' && chosen && selectedPart && selIds.length === 1 && (
+              <Handles name={selectedPart} box={drag?.part ? dragBox(drag) : chosen.box} rotation={drag?.part ? drag.delta.rotate ?? 0 : 0} toPx={toPx}
+                moveOnly={false} turned={!!view} point={false} onDown={(e, h) => { deeperRef.current = h === 'move'; beginPartDrag(e, h); }} />
             )}
             {tool === 'select' && selInfo?.parts && selIds.length === 1 && selInfo.parts.map((pt) => {
               if (!pt.box) return null;
@@ -966,8 +986,14 @@ export function Viewport() {
                 </g>
               );
             })}
-            {([[chosen, selInfo?.box, 'part-box chosen'], [partBox, partOwner, 'part-box']] as const).map(([part, owner, look]) => {
-              if (!part || !owner || view) return null;
+            {([[partBox, partOwner, 'part-box']] as const).map(([part, owner, look]) => {
+              if (!part || !owner) return null;
+              const now = inside?.parts.find((x) => x.expr === part.expr)?.box; // where it is by now
+              if (now) {
+                const [x0, y0] = toPx(now[0], now[3]), [x1, y1] = toPx(now[2], now[1]);
+                return <rect key={look} x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className={look} />;
+              }
+              if (view) return null;
               const from = part.whole;
               const at = (v: number, i: 0 | 1) => {
                 const span = from[i + 2] - from[i];
@@ -975,7 +1001,7 @@ export function Viewport() {
               };
               const [x0, y0] = toPx(at(part.box[0], 0), at(part.box[3], 1));
               const [x1, y1] = toPx(at(part.box[2], 0), at(part.box[1], 1));
-              return <rect x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className={look} />;
+              return <rect key={look} x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className={look} />;
             })}
             {handles.map((h) => {
               const [x, y] = toPx(...h.pt);
@@ -1148,8 +1174,9 @@ function ConstructedBox({ name, box, toPx }: { name: string; box: Box; toPx: (x:
   );
 }
 
-function Handles({ name, box, rotation, toPx, onDown, moveOnly, point, turned }: {
+function Handles({ name, box, rotation, toPx, onDown, moveOnly, point, turned, bare }: {
   name: string;
+  bare?: boolean; // only its outline: a part of it is selected
   box: Box;
   rotation: number;
   toPx: (x: number, y: number) => [number, number];
@@ -1168,11 +1195,11 @@ function Handles({ name, box, rotation, toPx, onDown, moveOnly, point, turned }:
     ['nw', L, T, 'nwse-resize'], ['ne', R, T, 'nesw-resize'], ['sw', L, B, 'nesw-resize'], ['se', R, B, 'nwse-resize'],
   ];
   if (!small) pts.push(['n', mx, T, 'ns-resize'], ['s', mx, B, 'ns-resize'], ['w', L, my, 'ew-resize'], ['e', R, my, 'ew-resize']);
-  const showScale = !moveOnly && !point && !turned;
+  const showScale = !moveOnly && !point && !turned && !bare;
   return (
     <g transform={rotation ? `rotate(${-rotation} ${mx} ${my})` : undefined}>
-      <rect x={L} y={T} width={R - L} height={B - T} className="sel-box" onPointerDown={(e) => onDown(e, 'move')} />
-      <text x={L} y={T - 8} className="box-label">{name}{moveOnly ? ' · attached' : turned ? ' · Shift-drag: up and down' : ''}</text>
+      <rect x={L} y={T} width={R - L} height={B - T} className={`sel-box ${bare ? 'multi' : ''}`} onPointerDown={(e) => onDown(e, 'move')} />
+      {!bare && <text x={L} y={T - 8} className="box-label">{name}{moveOnly ? ' · attached' : turned ? ' · Shift-drag: up and down' : ''}</text>}
       {showScale && (
         <>
           <line x1={mx} y1={T} x2={mx} y2={T - 22} className="rot-stem" />

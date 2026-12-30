@@ -398,5 +398,5 @@ export interface PartInfo {
   object?: string; // it is this object of the scene
 }
 
-export type PartsResult = ({ ok: true; parts: PartInfo[]; total: number; whole: PartInfo['box'] } & PartInfo) // whole: the box of all of the object
+export type PartsResult = ({ ok: true; parts: PartInfo[]; total: number; whole: PartInfo['box']; center?: [number, number, number] | null } & PartInfo) // whole: the box of all of the object
   | { ok: false; error: string };

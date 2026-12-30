@@ -2732,7 +2732,110 @@ class Frames(Scene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def moving_parts(b):
+    """A part of an object: dragged on the canvas, given keyframes of its own, recorded, and picked in a turned 3D view"""
+    folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
+    path = os.path.join(folder, "parts.py")
+    open(path, "w").write("""from manim import *
+
+
+class Parts(Scene):
+    def construct(self):
+        g = VGroup(Square(side_length=1), Circle(radius=0.5).shift(3 * RIGHT))
+        self.add(g)
+        self.play(g.animate.shift(UP))
+        self.wait(2)
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        start = saved()
+        seek_end()
+
+        def pick_part():
+            pick("g")
+            pg.wait_for_timeout(900)
+            pg.mouse.click(*at(3, 1))
+            insp.locator(".part-trail").wait_for()
+            pg.wait_for_timeout(900)
+
+        def drag(a, c):
+            pg.mouse.move(*at(*a))
+            pg.mouse.down()
+            pg.mouse.move(*at(*c), steps=6)
+            pg.mouse.up()
+
+        # it is where it is by now (the group went up), and a drag moves only it
+        pick_part()
+        assert insp.locator(".part-trail").inner_text().replace("\n", "").replace(" ", "") == "g›[1]", insp.locator(".part-trail").inner_text()
+        drag((3, 1), (3, 2))
+        src = saved()
+        assert "        g[1].shift(UP)\n" in src and src.count("shift") == 3, src
+        pg.wait_for_timeout(900)
+        drag((3, 2), (4, 2))
+        src = saved()
+        assert "        g[1].shift(RIGHT + UP)\n" in src, src
+        undo()
+        undo()
+        assert saved() == start, saved()
+
+        # keyframes of its own
+        pick_part()
+        rows = insp.locator(".kf-channels")
+        assert rows.locator(".kf-name").inner_text() == "g[1]"
+        rows.get_by_role("button", name="Add keyframe of Opacity of g[1]").wait_for()
+        rows.locator('[data-channel="scale"] .scrub').click()
+        rows.locator(".scrub-edit").fill("2")
+        rows.locator(".scrub-edit").press("Enter")
+        src = saved()
+        assert "g[1].animate.scale(2)" in src, src
+        assert rows.get_by_label("Scale keyframe at").count() == 1
+        undo()
+        assert saved() == start, saved()
+
+        # recorded
+        pick_part()
+        toolbar_toggle(pg, "● Record").check()
+        drag((3, 1), (3, -1))
+        src = saved()
+        assert "g[1].animate.move_to(np.array([3, -1, 0]))" in src, src
+        assert not pg.errors, pg.errors
+
+    path = os.path.join(folder, "deep.py")
+    open(path, "w").write("""from manim import *
+
+
+class Deep(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=60 * DEGREES, theta=-90 * DEGREES)
+        g = VGroup(Square(side_length=1), Square(side_length=1).shift(3 * RIGHT))
+        self.add(g)
+        self.wait(1)
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        saved()
+        settled()
+        pick("g")
+        pg.wait_for_timeout(900)
+        pg.mouse.click(*at(3, 0))
+        insp.locator(".part-trail").wait_for()
+        pg.wait_for_timeout(900)
+        pg.mouse.move(*at(3, 0))
+        pg.mouse.down()
+        pg.mouse.move(*at(4, 0), steps=6)
+        pg.mouse.up()
+        src = saved()
+        assert "        g[1].shift(RIGHT)\n" in src, src
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

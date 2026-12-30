@@ -13,8 +13,8 @@ asset files) is listed as skipped and left out of the numbers. Then, for each sc
   timeline), and how many were kept as code steps (they run as written but are opaque to the editor), with the
   importer's reasons.
 * Keyframes: the keyframes the Effect Controls rows show per channel, how many can be edited there and why not.
-  Animations whose target isn't one of the document's objects (``group[0]``, ``self.camera.frame``) have no
-  keyframe rows: counted apart.
+  Animations whose target isn't one of the document's objects or a part of one (``group[0]``) have no keyframe
+  rows: counted apart.
 * Parity: the code regenerated from the document, run by manim, against the original (length, number of plays, the
   frame at the end of every play and wait), and the editor's own preview run against manim (length).
 * Code: whether the regenerated construct() is the same Python (AST) as the original, else which rewrite makes the
@@ -244,6 +244,11 @@ def statement_kind(st: ast.stmt) -> str:
     return type(st).__name__
 
 
+def _root(target: str | None) -> str:
+    """The object a target is, or is a part of: ``g`` of ``g[0].submobjects``."""
+    return (re.match(r"\s*((?:self\.)?\w*)", target or "") or [""])[1]
+
+
 def leaves(anims):
     for a in anims or []:
         if a.get("anims"):
@@ -305,7 +310,7 @@ def one(path: str, scene: str) -> dict:
     names = {o["name"] for o in doc["objects"]}
     anims = [a for s in doc["timeline"] if s["kind"] == "play" for a in leaves(s.get("anims"))]
     res["anims"] = len(anims)
-    res["anims_on_objects"] = sum(1 for a in anims if a.get("target") in names)
+    res["anims_on_objects"] = sum(1 for a in anims if _root(a.get("target")) in names)
     res["anim_classes"] = dict(collections.Counter(a.get("cls") for a in anims))
 
     # parity: regenerated code under manim, and the editor's preview
@@ -432,7 +437,7 @@ def report(results: list[dict], sources: dict) -> str:
                 f"| Imported | {len(rs_imp)} of {len(rs_ran)} |",
                 f"| construct() statements on the timeline (not code steps) | **{pct(st - code, st)}** ({st - code} of {st}) |",
                 f"| Scenes with no code steps at all | {pct(all_struct, len(rs_imp))} ({all_struct} of {len(rs_imp)}) |",
-                f"| Animations whose target is one of the scene's objects (keyframe rows) | {pct(on_obj, anims)} ({on_obj} of {anims}) |",
+                f"| Animations of the scene's objects, or parts of them (keyframe rows) | {pct(on_obj, anims)} ({on_obj} of {anims}) |",
                 f"| Regenerated code: same length and plays as the original under manim | {pct(same_len, len(regen_ok))} ({same_len} of {len(regen_ok)}; {len(measured) - len(regen_ok)} failed to run) |",
                 f"| Regenerated code: same frame at the end of every play and wait, pixel for pixel | {pct(same_frame, len(regen_ok))} ({same_frame} of {len(regen_ok)}; {nonblank} of these scenes show something) |",
                 f"| Editor preview: same length as manim | {pct(ed_same, len(measured))} ({ed_same} of {len(measured)}) |",

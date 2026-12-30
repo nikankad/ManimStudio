@@ -82,6 +82,7 @@ class RunResult:
     diagnostics: list[dict] = field(default_factory=list)  # construction problems (see construct.py)
 
     registry: dict = field(default_factory=dict)  # the scene's objects by name (not sent to the editor)
+    turned_camera: Any = None  # the camera, when it looks at the scene from the side (not sent either)
 
     def to_json(self) -> dict:
         return {
@@ -657,6 +658,8 @@ def run(doc: dict, target: float | None = None, render: bool = True, preview_wid
             view = _view(scene)
             if view:
                 result.camera["view"] = {**view, "turned": _turned(view)}
+                if _turned(view):
+                    result.turned_camera = cam
             if render:
                 try:
                     result.image = _render_png(scene, pw)

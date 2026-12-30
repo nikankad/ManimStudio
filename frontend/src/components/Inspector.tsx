@@ -12,13 +12,13 @@ import { evalNumber, formatChain, NAME, parseChain, splitTop } from '../pyparse'
 import { ValueEditor } from './Value';
 import { readFunction, writeDef } from '../functions';
 import { readLook, readTilt, writeLook, writeTilt, type LookKey, type Styled, type Tilt } from '../look';
-import { useParts } from '../parts';
+import { editPart, useParts } from '../parts';
 import type { Anim, Args, Marker, Param, SceneDoc, SceneObject, Signature, Step } from '../types';
 import { ArgsEditor, ChainEditor, useChainClass } from './Arguments';
 import { DeadArguments, LOOK_KEYS, LookRow, LookSection, lookOf, type LookProps } from './Look';
 import { Owner } from './Nested';
 import { ObjectCode } from './ObjectCode';
-import { PartInspector, PartsSection } from './Parts';
+import { PartInspector, PartKeyframes, PartsSection } from './Parts';
 import { ColorField, Field, ParamField, ScrubNumber, quote, unquote } from './ParamField';
 import { Tip, type TipContent } from './Tip';
 import { versionLabel } from './Updates';
@@ -653,6 +653,7 @@ function ApplySection({ step }: { step: Step }) {
       <ChainEditor title="Methods" help={CLIP_HELP.methods} cls={cls} chain={step.chain ?? ''} placeholder=".next_to(other, UP)" onChange={(v) => setStep(step.id, (s) => void (s.chain = v), 'chain')} />
       {obj && <KeyframeChannels obj={obj} clip={step.id} />}
       {!obj && target.trim() === CAMERA_NAME && <KeyframeChannels obj={CAMERA} clip={step.id} />}
+      {!obj && <PartKeyframes expr={target.trim()} clip={step.id} />}
     </>
   );
 }
@@ -1158,12 +1159,14 @@ const showColor = (v: KeyValue | undefined) => (typeof v === 'string' ? (v.start
  * with no keyframes yet, sets the value as created). Every keyframe is a plain manim clip, so this writes
  * `obj.animate.move_to(...)`, `.scale(...)`, `Rotate(...)`… and nothing else.
  */
-function KeyframeChannels({ obj, clip }: { obj: SceneObject; clip?: string }) {
+/** `part`: `obj` is a part of an object (partNamed), of which this is the object, and where the part is now. */
+export function KeyframeChannels({ obj, clip, part }: { obj: SceneObject; clip?: string; part?: { owner: string; center?: number[] | null } }) {
   const doc = useStore((s) => s.doc);
   const measured = useStore((s) => s.timeline);
   const lay = useStore((s) => docLayout(s.doc, s.timeline));
   const time = useStore((s) => s.time);
-  const info = useStore((s) => s.frame?.objects.find((o) => o.id === obj.id));
+  const drawn = useStore((s) => s.frame?.objects.find((o) => o.id === obj.id));
+  const info = part ? { center: part.center } : drawn;
   const live = useStore((s) => s.frame?.values?.[obj.name]);
   const keys = keyframes(doc, lay, measured, obj.name);
   const half = 0.5 / fps();
@@ -1180,7 +1183,18 @@ function KeyframeChannels({ obj, clip }: { obj: SceneObject; clip?: string }) {
       const own = keyframes(d, lay2, tl, obj.name).filter((k) => k.channel === ch);
       const on = own.find((k) => Math.abs(frameSnap(k.t) - time) < half);
       if (on) return setKeyValue(d, lay2, tl, on, v);
-      if (!own.length && obj !== CAMERA) {
+      if (part && !own.length && time < half) { // as it is made
+        editPart(d, part.owner, obj.name, (s) => {
+          const o = { ...obj, chain: s.chain ?? '', pos: null as SceneObject['pos'] };
+          if (ch === 'scale') o.chain += `.scale(${v})`;
+          else if (ch === 'rotation') o.chain += `.rotate(${v} * DEGREES)`;
+          else if (ch === 'position' && Array.isArray(v)) o.chain += `.move_to(np.array([${v[0]}, ${v[1]}, 0]))`;
+          else setBaseValue(o, ch, v);
+          s.chain = o.chain;
+        });
+        return null;
+      }
+      if (!own.length && obj !== CAMERA && !part) {
         const o = d.objects.find((x) => x.id === obj.id);
         if (!o) return 'The object is gone';
         setBaseValue(o, ch, v, getState().signatures[o.ctor]?.style_by_method);

@@ -106,7 +106,7 @@ export const api = {
     post<Signature>('/api/signature', { expr, header, object_classes }),
   run: (doc: SceneDoc, t: number | null, render: boolean, width = 960) =>
     post<RunResult>('/api/run', { doc, t, render, width }),
-  parts: (doc: SceneDoc, name: string, expr?: string) => post<PartsResult>('/api/parts', { doc, name, expr }),
+  parts: (doc: SceneDoc, name: string, expr?: string, at?: number) => post<PartsResult>('/api/parts', { doc, name, expr, at }),
   // spans: where each element's code is, [line, col, end line, end col] (an animation: its exact expression)
   code: (doc: SceneDoc) => post<{ code: string; linemap: Record<string, [LineKind, string]>; spans?: Record<string, CodeSpan[]> }>('/api/code', { doc }),
   importCode: (code: string, base: SceneDoc | null, scene?: string) => post<ImportResult>('/api/import_code', { code, base, scene }),

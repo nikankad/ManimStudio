@@ -261,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
     def api_parts(self, _q: dict, body: dict) -> dict:
         """What an object of the scene (or a part of one, ``expr``) is made of, and how it looks as created."""
         with self.app.manim_lock:
-            return parts.look(body["doc"], str(body["name"]), body.get("expr"))
+            at = body.get("at")
+            return parts.look(body["doc"], str(body["name"]), body.get("expr"), None if at is None else float(at))
 
     def api_code(self, _q: dict, body: dict) -> dict:
         """The document as manim code, and which element each line comes from (written as if LaTeX is installed,
