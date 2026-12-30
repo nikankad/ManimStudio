@@ -198,10 +198,11 @@ const TOPICS: Topic[] = [
         <p>Pick a tool above the canvas or press its key: <kbd>1</kbd> select, <kbd>2</kbd> point, <kbd>3</kbd> segment, <kbd>4</kbd> arrow, <kbd>5</kbd> circle, <kbd>6</kbd> rectangle, <kbd>7</kbd> polygon, <kbd>8</kbd> curve (and <kbd>9</kbd> turns the view of a 3D scene).</p>
         <ul>
           <li><b>Segment / arrow</b>: click the two endpoints. <b>Circle</b>: click the center, then a point on it. <b>Rectangle</b>: two opposite corners. <b>Polygon</b>: click the vertices, then click the first one again, double-click or press <kbd>Enter</kbd>.</li>
-          <li><b>Curve</b>: click the points it goes through and finish like a polygon, or hold the button down and draw it by hand. <b>Geometry</b> then has Smooth or Straight, Closed, and every point.</li>
+          <li><b>Curve</b>: click the points it goes through and finish like a polygon, or hold the button down and draw it by hand. <b>Geometry</b> then has Smooth or Straight, Closed, and every point; <b>Give it handles</b> adds the two pulls of each point, as in a drawing program.</li>
           <li>The pointer <b>snaps</b> to points, crossings, endpoints, vertices, centers, midpoints, curves and the grid (toggle the grid with <b>Snap</b> in the toolbar). With the point tool, clicking where two lines, circles, graphs or axes cross places their <b>intersection</b>, which stays on the crossing.</li>
           <li>For <b>exact values</b>, type into the box next to the tools (<code>x, y</code>, a radius, or <code>width, height</code>) and press <kbd>Enter</kbd>.</li>
           <li>After drawing, the round handles edit endpoints, vertices, the radius and corners, and <b>Geometry</b> in the inspector takes exact numbers. <kbd>Alt</kbd>-click a vertex to remove it.</li>
+          <li>While you drag an object, lines show where its edges or centre meet another’s. Hold <kbd>Alt</kbd> to go without them.</li>
           <li>Press <kbd>Esc</kbd> to cancel a drawing or return to the select tool.</li>
         </ul>
       </>
@@ -222,6 +223,8 @@ const TOPICS: Topic[] = [
           <li>A shape <b>made inside another</b>, as in <code>VGroup(Square(), Circle())</code>, opens with a click and has the same settings. <b>+ shape</b> adds one; <b>Make it its own object</b> gives it a name, so it can be animated by itself.</li>
           <li><b>Several objects</b>: <kbd>Shift</kbd>-click them, and what they share is set for all of them at once.</li>
           <li>In a <b>3D scene</b>, Position has a third number (towards the viewer) and <b>Tilt</b> turns the object about the x and y axes.</li>
+          <li>A <b>class of your own</b> (<code>class Pi(VGroup)</code> in the file) opens with <b>Open the inside of Pi</b>: what draws it, as a scene. <b>Done</b> writes it back into the class, so every place that uses it changes.</li>
+          <li><b>Values, lists and dictionaries</b> that hold objects (<code>dots = [Dot(), Square()]</code>, <code>s = Square() if big else Circle()</code>) are steps on the timeline: each object in them opens with its own settings.</li>
           <li>Anything else: <b>Edit its code</b>, near the bottom, takes any Python and reads it back into these settings.</li>
         </ul>
       </>
@@ -238,6 +241,7 @@ const TOPICS: Topic[] = [
         <ul>
           <li><b>Line up</b> goes by the first one you selected, and <b>Spread</b> makes equal gaps. One object alone lines up with the frame. With <b>Record</b> on they glide there instead.</li>
           <li><b>In a</b> row, column or grid groups them as manim does: <code>VGroup(a, b).arrange(RIGHT, buff=0.5)</code>. The group’s <b>Methods</b> have the gap and the rest.</li>
+          <li><b>Drag a member</b> of a row or column past another to change the order, or away from them to change the gap.</li>
           <li><b>Next to</b> writes <code>b.next_to(a, RIGHT)</code>: where it goes depends on the first one, however you change that.</li>
           <li><b>Group</b> (<kbd>{keys('⌘G')}</kbd>) makes one object of them to move, style and animate; click a member on the canvas to change just that one. <b>Ungroup</b> (<kbd>{keys('⇧⌘G')}</kbd>) leaves them where they are.</li>
           <li><b>Combine</b> makes one shape: Union, Subtract, Intersect or Exclude. It is made from how they are at the playhead, and they fade out as it comes.</li>
@@ -250,15 +254,16 @@ const TOPICS: Topic[] = [
   {
     id: 'motion',
     title: 'Motion that keeps going, the camera and 3D',
-    keywords: 'updater add_updater spin rotate orbit drift follow stay beside trail traced path tracedpath camera zoom close in frame moving 3d threed orientation phi theta orbit turn view ambient rotation depth',
+    keywords: 'movealongpath draw path frame picture height updater add_updater spin rotate orbit drift follow stay beside trail traced path tracedpath camera zoom close in frame moving 3d threed orientation phi theta orbit turn view ambient rotation depth',
     body: (
       <>
         <ul>
           <li><b>Motion › + keeps moving</b>: spin, orbit, drift, grow, stay beside or on another object, or take a place, width or opacity from a parameter. It starts at the playhead, shows as a ⟳ bar, and <b>Stop here</b> ends it. In the code it is an updater: <code>a.add_updater(lambda m, dt: m.rotate(45 * DEGREES * dt))</code>.</li>
+          <li><b>Draw its path…</b> lets you draw where an object goes: hold the button and draw, or click points. It adds a <code>MoveAlongPath</code> at the playhead.</li>
           <li><b>Leave a trail</b> draws a line behind an object as it moves (<code>TracedPath</code>).</li>
-          <li><b>Camera › Close in on it</b> moves and zooms the picture onto what is selected; <b>Back to everything</b> undoes that. The scene becomes a <code>MovingCameraScene</code>.</li>
+          <li><b>Camera › Close in on it</b> moves and zooms the picture onto what is selected; <b>Back to everything</b> undoes that. The scene becomes a <code>MovingCameraScene</code>. Or press <kbd>0</kbd> to see the scene from further away, and drag the camera’s frame or its corners to what the picture shows at the playhead.</li>
           <li><b>3D</b>: with nothing selected, Properties has <b>Make this a 3D scene</b>, and then the view’s tilt, turn, roll and zoom. Turn it on the canvas with <kbd>9</kbd>. <b>Move camera here</b> adds a camera move at the playhead: set where it goes after, by numbers or by hand.</li>
-          <li>In a turned view, drag objects along the floor, or up and down with <kbd>Shift</kbd>; what you draw lies on the floor.</li>
+          <li>In a turned view, drag objects along the floor, or up and down with <kbd>Shift</kbd>; their round handles work there too. What you draw lies on the floor, or at the height <b>z</b> next to the tools.</li>
         </ul>
       </>
     ),
@@ -387,7 +392,7 @@ const TOPICS: Topic[] = [
           <li>Clips are named in words, object first: <i>title · Fade in</i>, <i>title · Scale ×0.55, to the top edge</i>, <i>Repeat, k = 1 to 6</i>, <i>Fade out all but title</i>. Hover one for its code. Right-click › <b>Change wording…</b> says how clips like it read: <code>{'{1}'}</code> is its first argument, <code>{'{angle}'}</code> a named one, <code>{'{1:side}'}</code> says <code>UP</code> as “above”; every clip with the same animation, method or statement follows, and <b>Default</b> goes back. Settings › Timeline resets them or names clips as in the code.</li>
           <li>Steps that aren’t animations (objects added or removed without one, code, couple / uncouple, scene calls, and anything disabled) sit in a slim <b>Other</b> strip under the ruler, shown only when the scene has some.</li>
           <li>Drag the line under a track’s name (V1, V2…) to make that track taller or shorter; double-click it for the usual height. <b>+ Add track</b> adds empty tracks; × removes the last one while it’s empty.</li>
-          <li>Clips show what they do to their object, like transitions and keyframes in a video editor: <b>IN</b> ramps up as it brings the object on screen, <b>OUT</b> ramps down as it takes it off, <b>⇄</b> swaps one object for another (<code>ReplacementTransform</code>), and <b>fx</b> changes an object already there, from the keyframe ◆ at its start to the one at its end. In Effect Controls, <b>Easing</b> sets how the change is spread over time, and <b>Keyframes</b> ◀ ▶ step the playhead through the object’s animations.</li>
+          <li>Clips show what they do to their object, like transitions and keyframes in a video editor: <b>IN</b> ramps up as it brings the object on screen, <b>OUT</b> ramps down as it takes it off, <b>⇄</b> swaps one object for another (<code>ReplacementTransform</code>), and <b>fx</b> changes an object already there, from the keyframe ◆ at its start to the one at its end. In Effect Controls, <b>Easing</b> sets how the change is spread over time (<b>Draw</b> lets you pull the curve yourself), and <b>Keyframes</b> ◀ ▶ step the playhead through the object’s animations.</li>
           <li><b>Keyframes of</b> an object has a row per property at the playhead (Position, Scale, Rotation, Opacity, Color, Stroke width; a tracker’s value). Clips that move the camera (<code>self.camera.frame.animate…</code>) have the camera’s keyframes: its position and zoom. Each keyframe is the end of a manim clip: changing its value rewrites just that argument (<code>shift(RIGHT * 2)</code> → <code>shift(RIGHT * 3)</code>), ◆ adds a clip such as <code>c.animate.scale(2)</code> or <code>Rotate(c, angle=…)</code> that ends at the playhead (or removes the keyframe there), and with no keyframes yet a value changes the object as created. A keyframe written as an expression or placed relative to something else (<code>next_to(label, RIGHT)</code>) shows its method’s arguments, edited as code; <b>Pin</b> makes a relative one <code>.move_to(…)</code> where it is now. Where the object is already animated, ◆ says why and leaves the code alone.</li>
           <li><b>+ Step › Change</b> adds a <i>Change at once</i> step: methods called on an object at that point without animating them, such as <code>label.next_to(c, UP)</code>. Imported files get one for each such line, and keep how their code was written (chains, positional arguments, wrapping, blank lines) until you edit that statement.</li>
           <li><b>Blocks</b>: a loop, an <code>if</code> / <code>elif</code> / <code>else</code>, a <code>with</code> or a <code>try</code> is a bar in the Other strip with its header and how many times its body ran (<i>for d in dots ×5</i>, <i>didn’t run</i>). Its first run is laid out clip by clip under the bar, and the later runs follow it as faint clips, where manim ran them. Select the bar to edit the header (a <code>range(n)</code> loop gets a Repeat count), add <b>+ else</b> / <b>+ elif</b>, or <b>Unwrap</b> its steps. <b>+ Step › Repeat</b> puts the selected clips in <code>for i in range(2)</code>. Its <b>Loop</b> menu writes it in math instead: <i>a counter</i> (<code>k</code> from <code>1</code> to <code>len(ZEROS)</code>, both ends included) or <i>each item of a list</i>; a loop in code that is already one (<code>for i in range(5)</code>) opens as one. What is created in the loop (an object whose intro you add with the playhead in it, or one set to be created there) is made anew on each run, and its math fields can use the counter: a point at coordinates <code>(0.5, ZEROS[k])</code> lands on each zero in turn. Used outside its loop, the field offers <b>Create it in the loop</b>. Deleting, moving, copying or disabling a block takes the whole statement; keyframes inside one are edited by their method’s arguments.</li>
@@ -411,6 +416,23 @@ const TOPICS: Topic[] = [
     actions: [{ label: 'Show me the timeline', run: tourTo('timeline') }],
   },
   {
+    id: 'sound',
+    title: 'Sound and voice-over',
+    keywords: 'sound audio music voice voiceover narration microphone record waveform trim cut volume gain add_sound subtitle caption speech timing',
+    body: (
+      <>
+        <ul>
+          <li><b>+ Step › Sound</b> adds a sound file at the playhead: <code>self.add_sound(…)</code>. It is on a track of its own, A1, under the animations, and you hear it when the preview plays.</li>
+          <li><b>Drag it</b> to move it, and <b>drag its ends</b> to trim it. manim always plays a whole file, so the part you keep is saved as a file beside the original; <b>Use all of it</b> goes back. <b>Cut at the playhead</b> makes two of it. <code>gain</code> is its volume, in decibels.</li>
+          <li><b>● Voice</b> above the timeline records your microphone from the playhead on while the scene plays. Press it again to stop.</li>
+          <li>Dotted lines on a sound mark where each <b>phrase</b> begins. Clips snap to them, and <b>Time the animations to it</b> sets the pauses so each animation after the sound begins with the next phrase.</li>
+          <li><b>+ Step › Subtitle</b> adds a caption. Export saves them as an <code>.srt</code> file beside the video.</li>
+        </ul>
+      </>
+    ),
+    actions: [{ label: 'Show me the timeline', run: tourTo('timeline') }],
+  },
+  {
     id: 'python',
     title: 'Python, code and export',
     keywords: 'python code export render video raw header manim file',
@@ -422,7 +444,7 @@ const TOPICS: Topic[] = [
           <li>The <b>&lt;/&gt; Code</b> tab is the whole project as a manim file, and it works both ways. Edit it and the timeline, canvas and inspector follow; edit those and the code follows. Click anything on the timeline and the block of code that makes it lights up (for an animation, its whole <code>self.play</code> with the animation marked inside, and faintly where its object is made); click in the code to select the animation or object under the caret.</li>
           <li>Paste a whole manim file into it (or use <i>Open manim file…</i> on Home, or <code>manim-studio scene.py</code>) and its scenes become timelines. Each <code>self.play</code> becomes clips, objects are created where the code creates them, loops and ifs become blocks, values and method calls become steps, and updaters are bars; the little the timeline can't show (a nested function, a <code>match</code>…) is kept as code, so the scene runs exactly as written. Imports, helpers and custom classes stay at the top of the file, and other methods of the scene class stay in it.</li>
           <li><i>Save .py</i> writes a standalone manim file.</li>
-          <li><b>Export video</b> renders with manim at the quality you choose: the whole video, or this scene.</li>
+          <li><b>Export video</b> renders with manim at the quality you choose: the whole video, or this scene. <b>As</b> has the other kinds: a video with a clear background (MOV or WebM) to lay over other footage, a GIF, or the picture at the playhead as a PNG.</li>
         </ul>
       </>
     ),

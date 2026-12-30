@@ -583,7 +583,7 @@ def export(b):
         add(pg, "Circle")
         pg.get_by_role("button", name="Export video").click()
         dlg = pg.get_by_role("dialog", name="Export video")
-        dlg.locator("select").select_option("720p")
+        dlg.get_by_label("Quality").select_option("720p")
         dlg.get_by_role("button", name="Render with manim").click()
         pg.wait_for_function("/Saved/.test(document.querySelector('.export-status')?.innerText || '')", timeout=180000)
         assert os.path.getsize(out) > 1000
@@ -1291,7 +1291,7 @@ def try_this(b):
         pg.route("**/api/render/j1", lambda r: r.fulfill(json={"id": "j1", "state": "running", "progress": 0.5, "message": "Rendering"}))
         pg.get_by_role("button", name="Export video").click()
         pg.get_by_role("dialog", name="Export video").get_by_role("button", name="Render with manim").click()
-        pg.wait_for_timeout(500)
+        card.locator("li.done").nth(4).wait_for()
         pg.keyboard.press("Escape")
         assert done() == 5 and "Done: a whole animation without code" in card.inner_text()
         assert pg.locator(".code-monitor").count() == 0, "no code needed"

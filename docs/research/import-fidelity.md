@@ -1,6 +1,6 @@
 # Import fidelity
 
-How much of real manim code becomes an editable scene, measured by `scripts/import_fidelity.py` (manim 0.22.1, 15 fps, 192×108). Scenes manim itself can't render here (OpenGL only, missing asset files, missing packages) are skipped and left out of the numbers; scenes that only need LaTeX (not installed here) count in everything but the comparisons with manim.
+How much of real manim code becomes an editable scene, measured by `scripts/import_fidelity.py` (manim 0.22.1, 15 fps, 192×108). Scenes manim itself can't render here (OpenGL only, missing asset files, missing packages) are skipped and left out of the numbers; scenes that only need LaTeX, where it isn't installed, count in everything but the comparisons with manim.
 
 Reading the numbers: a statement kept as a code step still runs exactly as written (the parity rows), but the editor can't show or change what it does: its objects aren't in the scene's object list, its animations have no keyframe rows. So the share of statements on the timeline is how much of a project is editable, and parity is how much of it is safe.
 

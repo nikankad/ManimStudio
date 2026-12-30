@@ -534,7 +534,7 @@ function ExportPanel() {
       )}
       <label className="param">
         <span className="pname">Quality</span>
-        <select className="field" value={quality} onChange={(e) => setQuality(e.target.value)}>
+        <select className="field" aria-label="Quality" value={quality} onChange={(e) => setQuality(e.target.value)}>
           <option value="project">Project ({doc.config.pixel_width}×{doc.config.pixel_height} @ {doc.config.frame_rate}fps)</option>
           <option value="720p">720p30</option>
           <option value="1080p">1080p60</option>

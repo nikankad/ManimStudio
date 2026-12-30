@@ -103,15 +103,16 @@ _KWARGS: dict[str, dict[str, str | None]] = {
     "FadeInFromPoint": {"point": "target_position"}, "FadeOutToPoint": {"point": "target_position"},
     "FlashAround": {"taper_width": None, "n_inserted_curves": None}, "VShowPassingFlash": {"taper_width": None, "n_inserted_curves": None},
     "LaggedStartMap": {"group": "mobject", "anim_func": "animation_class"}, "TracedPath": {"time_traced": "dissipating_time", "time_per_anchor": None},
-    "TracingTail": {"time_traced": "dissipating_time"}, "TransformMatchingTex": {"matched_keys": None, "matched_pairs": None, "key_map": None},
-    "TransformMatchingStrings": {"matched_keys": None, "matched_pairs": None, "key_map": None},
-    "TransformMatchingShapes": {"matched_pairs": None}, "ParametricSurface": {"uv_func": "func"},
+    "TracingTail": {"time_traced": "dissipating_time"}, "TransformMatchingTex": {"mismatch_animation": None, "match_animation": None, "matched_keys": None, "matched_pairs": None, "key_map": None},
+    "TransformMatchingStrings": {"mismatch_animation": None, "match_animation": None, "matched_keys": None, "matched_pairs": None, "key_map": None},
+    "TransformMatchingShapes": {"matched_pairs": None, "mismatch_animation": None, "match_animation": None}, "ParametricSurface": {"uv_func": "func"},
     "Rotating": {"radians": "angle"}, "Torus": {"r1": "major_radius", "r2": "minor_radius"}, "Write": {"stroke_color": None}, "Circumscribe": {}, "VFadeInThenOut": {},
     "SurroundingRectangle": {"fill_border_width": None}, "Sphere": {}, "Integer": {"edge_to_fix": None}, "DecimalNumber": {"edge_to_fix": None},
 }
 _KW_GONE = {"shading", "gloss", "shadow", "depth_test", "flat_stroke", "stroke_behind", "fill_border_width", "anti_alias_width",
             "joint_type", "texture_paths", "is_fixed_in_frame", "reflectiveness", "use_winding_fill", "long_lines", "recurse_up",
             "suspend_updating", "min_total_width"}
+_REMOVES = {"FadeOut", "ShowPassingFlash", "Uncreate", "Unwrite", "FadeOutToPoint", "ShrinkToCenter"}  # what they show is taken off by itself
 _KW_ANYWHERE = {"recurse": "family"}
 
 # Methods only ManimGL's renderer needs: they change nothing here, so they are left out of the code.
@@ -119,7 +120,7 @@ _NO_EFFECT = {"set_shading", "set_gloss", "set_shadow", "set_reflectiveness", "a
               "set_flat_stroke", "set_scale_stroke_with_zoom", "use_winding_fill", "set_anti_alias_width", "set_glow_factor",
               "make_3d", "always_sort_to_camera", "sort_faces_back_to_front", "set_joint_type", "refresh_triangulation",
               "unfix_from_frame", "set_perpendicular_to_camera", "refresh_bounding_box", "make_orientation_default", "set_fill_border_width",
-              "refresh_unit_normal", "needs_new_joint_angles", "lock_matching_data", "set_clip_plane"}
+              "refresh_unit_normal", "set_sort_to_camera", "needs_new_joint_angles", "lock_matching_data", "set_clip_plane"}
 _METHOD = {
     "set_width": "scale_to_fit_width", "set_height": "scale_to_fit_height", "set_depth": "scale_to_fit_depth",
     "get_graph": "plot", "get_parametric_curve": "plot_parametric_curve", "get_v_line": "get_vertical_line",
@@ -134,7 +135,7 @@ _METHOD_KW: dict[str, dict[str, str | None]] = {
     "arrange_in_grid": {"n_rows": "rows", "n_cols": "cols", "fill_rows_first": None, "aligned_edge": "cell_alignment", "buff_ratio": None, "h_buff_ratio": None, "v_buff_ratio": None},
     "set_stroke": {"behind": "background", "flat": None}, "set_fill": {"border_width": None, "gradient_direction": None}, "set_length": {"about_point": None}, "make_smooth": {"approx": None},
     "set_points_smoothly": {"approx": None, "true_smooth": None}, "get_graph": {"bind": None}, "save_state": {"use_deepcopy": None},
-    "copy": {"deep": None}, "scale": {"min_scale_factor": None}, "become": {"match_updaters": None}, "wait": {"note": None, "ignore_presenter_mode": None},
+    "pointwise_become_partial": {"axis": None}, "add_numbers": {"height": None}, "copy": {"deep": None}, "scale": {"min_scale_factor": None}, "become": {"match_updaters": None}, "wait": {"note": None, "ignore_presenter_mode": None},
     "add_coordinate_labels": {"font_size": None, "excluding": None}, "add_updater_": {}, "get_riemann_rectangles": {"colors": "color", "negative_color": None},
     "arrange": {}, "add_sound": {}, "get_tex": {}, "get_graph_label": {"x": "x_val"},
 }
@@ -155,7 +156,7 @@ _IMPLICIT = {"it": "import itertools as it", "itertools": "import itertools", "r
              "os": "import os", "re": "import re", "sys": "import sys", "op": "import operator as op", "operator": "import operator",
              "partial": "from functools import partial", "reduce": "from functools import reduce", "wraps": "from functools import wraps",
              "lru_cache": "from functools import lru_cache", "Fraction": "from fractions import Fraction", "time": "import time",
-             "Path": "from pathlib import Path"}
+             "Path": "from pathlib import Path", "TYPE_CHECKING": "from typing import TYPE_CHECKING", "Image": "from PIL import Image"}
 
 # LaTeX commands ManimGL's template has and Community Edition's doesn't, by the package they come from
 _LATEX = {"pifont": "ding", "wasysym": "mercury|venus|earth|mars|jupiter|saturn|smiley|frownie", "mathrsfs": "mathscr", "relsize": "mathlarger|mathsmaller"}
@@ -367,7 +368,92 @@ def add_any(self, *mobjects):
 
 
 VGroup.add = add_any
+Mobject.set_fill = Mobject.set_stroke = lambda self, *args, **options: self
 VMobject._assert_valid_submobjects = lambda self, mobjects: self
+''',
+    "one_width": '''
+def one_width(draw):
+    """A line whose width changes along it is drawn with its largest width: manim's lines have one."""
+    def with_one(self, *args, **options):
+        args = [max(a) if i == 1 and isinstance(a, (list, tuple, np.ndarray)) else a for i, a in enumerate(args)]
+        for name in ("width", "stroke_width"):
+            if isinstance(options.get(name), (list, tuple, np.ndarray)):
+                options[name] = max(options[name])
+        return draw(self, *args, **options)
+    return with_one
+
+
+VMobject.set_stroke = one_width(VMobject.set_stroke)
+VMobject.__init__ = one_width(VMobject.__init__)
+''',
+    "unfinished_paths": '''
+def anchors(self):
+    """The points a path goes through, also of a path that is empty or whose last curve isn't finished."""
+    if len(self.points) < 2:
+        return list(self.points)
+    return [p for pair in zip(self.get_start_anchors(), self.get_end_anchors()) for p in pair]
+
+
+def more_curves(insert):
+    return lambda self, n: insert(self, n) if len(self.points) >= 4 else self
+
+
+VMobject.get_anchors = anchors
+VMobject.insert_n_curves = more_curves(VMobject.insert_n_curves)
+''',
+    "listed_coordinates": '''
+def listed_coordinates(add):
+    """``plane.add_coordinates([1, 1j])``: the numbers of a complex plane can come in one list."""
+    return lambda self, *numbers, **options: add(self, *(numbers[0] if len(numbers) == 1 and np.iterable(numbers[0]) else numbers), **options)
+
+
+ComplexPlane.add_coordinates = listed_coordinates(ComplexPlane.add_coordinates)
+''',
+    "with_config": '''
+def with_config(cls):
+    """A class whose defaults are in ``CONFIG``, as ManimGL's older classes have them: each is an attribute of the
+    object, and goes to the manim class it is made from."""
+    init = cls.__init__
+    known = {name for c in cls.__mro__ if c.__module__.startswith("manim.") and "__init__" in vars(c)
+             for name, p in inspect.signature(c.__init__).parameters.items() if p.kind == p.KEYWORD_ONLY or p.default is not p.empty}
+    any_option = any(p.kind == p.VAR_KEYWORD for p in inspect.signature(init).parameters.values())
+
+    def start(self, *args, **options):
+        settings = {}
+        for c in reversed(type(self).__mro__):
+            settings.update(vars(c).get("CONFIG", {}))
+        for name, value in {**settings, **options}.items():
+            if not isinstance(getattr(type(self), name, None), property):
+                self.__dict__[name] = value
+        passed = {name: value for name, value in settings.items() if name in known} if any_option else {}
+        init(self, *args, **{**passed, **options})
+    cls.__init__ = start
+    return cls
+''',
+    "surface_graphs": '''
+def surface_graphs(plot):
+    """The graph of a function of x and y is a surface."""
+    def graph(self, function, *args, **options):
+        needed = [p for p in inspect.signature(function).parameters.values() if p.default is p.empty and p.kind == p.POSITIONAL_OR_KEYWORD]
+        if len(needed) != 2:
+            return plot(self, function, *args, **options)
+        kept = {k: v for k, v in options.items() if k in ("u_range", "v_range", "resolution", "fill_opacity", "stroke_width", "stroke_color")}
+        ranges = {"u_range": self.x_range[:2], "v_range": self.y_range[:2]}
+        surface = Surface(lambda u, v: self.c2p(u, v, function(u, v)), **{**ranges, **kept})
+        surface.set_fill(options.get("color", BLUE_E), opacity=options.get("opacity"))
+        return surface
+    return graph
+
+
+ThreeDAxes.plot = surface_graphs(ThreeDAxes.plot)
+''',
+    "many_numbers": '''
+def many_numbers(point):
+    """The points of a list of numbers, as well as the point of one."""
+    return lambda self, number: np.array([point(self, z) for z in np.ravel(number)]) if np.ndim(number) else point(self, number)
+
+
+ComplexPlane.number_to_point = many_numbers(ComplexPlane.number_to_point)
 ''',
     "strings_as_keys": '''
 def strings_as_keys(get):
@@ -687,7 +773,7 @@ class _Translator:
         parts = lib.closure(wanted | {f"m_{n}" for n in methods} | {f"s_{n}" for n in scene_methods})
         for n in parts:
             names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
-            lines += [f"import {k}" + (" as it" if k == "itertools" else "") for k, v in (("itertools", "it"), ("random", "random")) if v in names]
+            lines += [f"import {k}" + (" as it" if k == "itertools" else "") for k, v in (("itertools", "it"), ("random", "random"), ("inspect", "inspect")) if v in names]
             methods += [x.id[2:] for x in ast.walk(n) if isinstance(x, ast.Name) and x.id.startswith("m_") and x.id[2:] not in methods]
         lines = sorted(set(lines))
         if any(isinstance(n, ast.ClassDef) and n.name == "PiCreature" for n in parts):
@@ -723,6 +809,8 @@ class _Translator:
                 break
             at = n.end_lineno or n.lineno
         has_manim = any(isinstance(n, ast.ImportFrom) and n.module == "manim" for n in tree.body)
+        if self.helpers & {"with_config", "surface_graphs"}:
+            lines = sorted({*lines, "import inspect"})
         block = ([] if has_manim else ["from manim import *"]) + lines
         packages = [p for p, names in _LATEX.items() if re.search(rf"\\({names})(?![A-Za-z])", body)]
         if packages:
@@ -762,6 +850,20 @@ class _Translator:
                 self.helpers.add("mixed_groups")
         if re.search(r"\bVGroup\b", body) and re.search(r"(?<!V)\bGroup\(|\bImageMobject\(|\bself\.add\([^)]*track", body):
             self.helpers.add("mixed_groups")
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call):
+                called = n.func.attr if isinstance(n.func, ast.Attribute) else ""
+                widths = [k.value for k in n.keywords if k.arg in ("width", "stroke_width")] + (n.args[1:2] if called == "set_stroke" else [])
+                if any(isinstance(v, (ast.List, ast.Tuple, ast.ListComp)) or isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr in ("linspace", "array") for v in widths):
+                    self.helpers.add("one_width")
+                if called in ("n2p", "number_to_point") and "ComplexPlane" in body:
+                    self.helpers.add("many_numbers")
+                if called in ("get_graph", "plot") and "ThreeDAxes" in body:
+                    self.helpers.add("surface_graphs")
+                if called in ("get_anchors", "insert_n_curves", "match_points", "pointwise_become_partial", "get_all_points"):
+                    self.helpers.add("unfinished_paths")
+                if called in ("add_coordinates", "add_coordinate_labels") and len(n.args) == 1 and not isinstance(n.args[0], (ast.Starred, ast.Constant)) and "ComplexPlane" in body:
+                    self.helpers.add("listed_coordinates")
         for n in ast.walk(tree):  # pictures and sounds whose names are only known when the scene runs, or whose files aren't here
             if isinstance(n, ast.ClassDef) and any(ast.unparse(b) in ("SVGMobject", "ImageMobject") for b in n.bases) \
                     or isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("SVGMobject", "ImageMobject") and not (n.args and isinstance(n.args[0], ast.Constant)) \
@@ -915,6 +1017,9 @@ class _Translator:
         text = self.copy(stmt)
         c = self.cls
         self.cls = outer
+        if not c.scene and any(isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name) and x.targets[0].id == "CONFIG" for x in stmt.body):
+            self.helpers.add("with_config")
+            return "@with_config\n" + " " * stmt.col_offset + text
         if c.scene:
             bases = []
             for b in c.bases:
@@ -942,8 +1047,6 @@ class _Translator:
         """``CONFIG = {"side": 3}`` of a scene: class attributes, which is what ManimGL made of it."""
         if not (self.cls and self.cls.scene and isinstance(stmt.value, ast.Dict)
                 and all(isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value.isidentifier() for k in stmt.value.keys)):
-            if self.cls and not self.cls.scene:
-                self.note(f"{self.cls.node.name} sets its defaults with CONFIG, which manim doesn't read: give them to its __init__.")
             return self.copy(stmt)
         rows = [f"{k.value} = {self.t(v)}" for k, v in zip(stmt.value.keys, stmt.value.values)  # type: ignore[union-attr]
                 if k.value not in ("camera_config", "camera_class", "random_seed", "file_writer_config")]  # type: ignore[union-attr]
@@ -1437,6 +1540,9 @@ class _Translator:
                     return out
                 head, args, kw, changed = out[0], out[1], out[2], True
         kw, after, left = self._taken(head, kw)
+        if head in _REMOVES or head == "LaggedStartMap" and args and args[0] in _REMOVES:  # they say it themselves
+            left = left or any(k == "remover" for k, _ in kw)
+            kw = [(k, v) for k, v in kw if k != "remover"]
         if left or after:
             return self.rebuild(head, node, args, kw) + after
         if not changed:
@@ -1492,7 +1598,7 @@ class _Translator:
         d = dict(kw)
         top = d.pop("max_value", None)
         out = [(k, v) for k, v in d.items() if k not in ("n_ticks", "tick_width", "label_y_axis", "y_axis_label_height", "bar_label_scale_val", "include_x_ticks")]
-        return "BarChart", args or ["[0.3, 0.6, 0.9]"], [*out, *([("y_range", f"[0, {top}, {top} / 4]")] if top else [])]
+        return "BarChart", args or ([] if "values" in d else ["[0.3, 0.6, 0.9]"]), [*out, *([("y_range", f"[0, {top}, {top} / 4]")] if top else [])]
 
     def _traced(self, name, node, args, kw):
         """The path of an object: Community Edition asks for the function that says where it is."""
@@ -1612,7 +1718,7 @@ class _Translator:
         return None
 
     def c_VFadeInThenOut(self, node, args, kw):
-        return "FadeIn", args, [*kw, ("rate_func", "there_and_back"), ("remover", "True")]
+        return "FadeIn", args, [*((k, v) for k, v in kw if k != "remover"), *([] if any(k == "rate_func" for k, _ in kw) else [("rate_func", "there_and_back")]), ("remover", "True")]
 
     def c_CircleIndicate(self, node, args, kw):
         return "Circumscribe", args + ["Circle"], kw
@@ -1767,7 +1873,8 @@ class _Translator:
             if name == "wait" and any(k.arg in ("note", "ignore_presenter_mode") for k in node.keywords):
                 args, kw, _ = self.args_text(node, _METHOD_KW["wait"])
                 return self.rebuild("self.wait", node, args, kw)
-            return None
+            if not self.cls or self.cls.scene:
+                return None
         if name in self.own_methods() and not (isinstance(f.value, ast.Attribute) and f.value.attr in ("always", "f_always")):
             return None
         if name in ("add", "add_to_back") and len(node.args) == 1 and isinstance(node.args[0], ast.GeneratorExp) and not node.keywords:
@@ -1836,7 +1943,7 @@ class _Translator:
         if name in ("match_x", "match_y", "match_z") and len(node.args) in (1, 2) and isinstance(node.args[0], ast.Call) and isinstance(node.args[0].func, ast.Attribute) \
                 and re.match(r"get_(top|bottom|left|right|center|start|end|corner|edge_center|origin)$|c2p|n2p|pfp|i2gp|coords_to_point|number_to_point|point_from", node.args[0].func.attr):
             return f"{self.t(f.value)}.set_{name[-1]}({args[0]}[{'xyz'.index(name[-1])}]{''.join(', ' + a for a in args[1:])})"
-        if name == "add_coordinates" and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.ListComp, ast.BinOp)):
+        if name in ("add_coordinates", "add_coordinate_labels") and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.ListComp, ast.BinOp)):
             inner = args[0] if isinstance(node.args[0], (ast.List, ast.ListComp)) else f"({args[0]})"
             return f"{self.t(f.value)}.add_coordinates({', '.join(['*' + inner, *(_kw(k, v) for k, v in kw)])})" if self._complex(f.value) or re.search(r"\d ?\*? ?1?j\b", inner) else None
         if name in ("get_v_line_to_graph", "get_h_line_to_graph") and len(args) >= 2:
@@ -1902,7 +2009,7 @@ class _Translator:
         def without(*keys: str) -> list[str]:
             return [k for k in kws if k.split("=", 1)[0] not in keys]
 
-        if name in ("set_width", "set_height", "set_shape") and (any(k.startswith("**") for k in kws) or any(a.startswith("*") for a in args)):
+        if name in ("set_width", "set_height", "set_depth", "set_shape") and (any(k.startswith("**") for k in kws) or any(a.startswith("*") for a in args)):
             return f".{name}({', '.join(args + kws)})"
         if name in ("set_width", "set_height", "set_depth"):
             stretch = given("stretch") or (args[1] if len(args) > 1 else None)

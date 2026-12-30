@@ -12,13 +12,13 @@ Sizes compare the items with each other: **S** small · **M** medium · **L** la
 
 | | Open | Closed |
 |---|---|---|
-| Reading code | 7 | 2 |
-| Shapes and layout | 4 | 9 |
-| Animation and motion | 6 | 5 |
-| Camera and 3D | 4 | 5 |
-| Sound and export | 3 | 1 |
-| 3Blue1Brown's ManimGL files | 4 | 0 |
-| Checks we don't have | 2 | 2 |
+| Reading code | 3 | 9 |
+| Shapes and layout | 1 | 13 |
+| Animation and motion | 1 | 10 |
+| Camera and 3D | 1 | 8 |
+| Sound and export | 2 | 4 |
+| 3Blue1Brown's ManimGL files | 4 | 5 |
+| Checks we don't have | 3 | 4 |
 
 ---
 
@@ -26,77 +26,50 @@ Sizes compare the items with each other: **S** small · **M** medium · **L** la
 
 ### Reading code
 
-Things that come in as a line of code on the timeline instead of an object with settings.
-
-- [ ] **Several objects made in one line** (M). `a, b = Dot(), Square()` becomes a *value* step: neither has settings.
-  Done when both are objects and the line is written back as it was.
-- [ ] **Objects kept in a dictionary or a list** (L). `d = {"a": Dot(), "b": Square()}`, then `d["a"]`. Done when each
-  one can be picked, set and animated under the name the code uses.
-- [ ] **Objects kept on the scene** (M). `self.sq = Square()` is a value step. Common when a scene has helper methods.
-- [ ] **Objects chosen by a condition** (S). `s = Square() if big else Circle()` is a value step.
-- [ ] **An animation kept in a variable** (M). `anim = Create(s)`, then `self.play(anim)`: the clip shows, its settings
-  don't.
-- [ ] **Named functions as updaters** (S). `def up(m, dt): …`, then `s.add_updater(up)`: the function is a code step and
-  the Motion card says "Its own code". Done when a one-line function reads like the lambda it is.
-- [ ] **A loop inside a loop in one list** (S). `*[Dot() for x in xs for y in ys]` is one text box. A single loop has its
-  own settings.
+- [ ] **Statements the timeline keeps as code** (M). About 1 in 100 in manim's own examples and 4 in 100 in
+  3Blue1Brown's files: mostly functions defined inside `construct`, then calls of the file's own functions, and `match`,
+  `del` and `return`. They are steps you can edit as text.
+- [ ] **A scene whose steps depend on what happened before** (L). `if` and `for` are blocks, and what a block did on its
+  first run is laid out; a change made on the canvas inside one is a change to every run.
+- [ ] **Object names worked out while running** (M). `setattr(self, name, Square())` and `globals()[name]` aren't
+  objects with settings.
 
 ### Shapes and layout
 
-- [ ] **Arranged groups can't be adjusted by hand** (M). Dragging a member of `VGroup(…).arrange(…)` says it is arranged
-  and does nothing. Done when a drag changes the order, or the gap.
-- [ ] **Curve handles** (M). A drawn curve is edited by the points it goes through; `CubicBezier`-style handles and
-  `add_cubic_bezier_curve_to` have no handles on the canvas. Paths built call by call (`start_new_path`, `add_line_to`)
-  are lists of methods without point handles.
-- [ ] **Guides while dragging** (M). Objects snap to the grid and to points when drawing; dragging doesn't line up with
-  other objects' edges and centres.
-- [ ] **Classes of your own** (L). A `class Pi(VGroup)` in the file can be used and its arguments set, but its body is
-  only code. Done when its inside opens like a scene.
+- [ ] **Some classes of your own can't be opened** (M). Those with no `__init__`, with an `__init__` that returns early or
+  calls `super().__init__` inside a condition, and those with a method a scene has too (`play`, `wait`, `pause`). The editor says which, and they are edited as code.
 
 ### Animation and motion
 
-- [ ] **Keyframes for a part** (M). `axes.x_axis.animate…` or `g[0].animate…` makes a clip, but the keyframe rows are for
-  whole objects. In the project-shaped test files, 55% of animations have rows (85% in the examples):
-  [how it is measured](research/import-fidelity.md).
-- [ ] **Recording a part** (S). Record mode takes drags of whole objects only.
-- [ ] **Drawing an easing curve** (M). All of manim's easings can be picked; one of your own is a function typed in.
-- [ ] **Motion made of several rules** (M). The Motion cards read ten common one-line updaters. Longer ones stay code.
-- [ ] **Things that redraw every frame** (M). `always_redraw(lambda: …)` shows as a bar and as code. Style set on parts
-  of one doesn't last, and the panel says so. Done when what is inside it opens like a shape of its own.
-- [ ] **Paths drawn on the canvas for `MoveAlongPath`** (S). Draw a curve, then choose it as the path; there is no
-  one-step way from an object.
+- [ ] **Animations with no keyframe rows** (M). Those made by a function or a loop (`*[FadeIn(m) for m in dots]`) and
+  those of a group of objects worked out on the spot. [How it is measured](research/import-fidelity.md).
 
 ### Camera and 3D
 
-- [ ] **Handles in a turned view** (L). In a 3D scene seen from the side, objects can be picked and moved, but their
-  corners, ends and points can only be typed.
-- [ ] **Parts in a turned view** (S). Clicking into a part only works from the front.
-- [ ] **Drawing at a height** (S). What is drawn in a turned view lies on the floor (z = 0); set its height after.
-- [ ] **The camera's frame on the canvas** (M). A `MovingCameraScene`'s zooms are clips with numbers; the frame can't be
-  dragged as a rectangle.
+- [ ] **Shaders and surfaces wrapped in a picture** (L). Community manim's usual renderer doesn't have them; the editor
+  doesn't use its OpenGL one.
 
 ### Sound and export
 
-- [ ] **Sound on the timeline** (L). `self.add_sound(…)` is a step with a file and an offset. There is no waveform, no
-  trimming, and playback in the editor's quick preview is silent.
-- [ ] **Video with a clear background, GIF, single pictures** (S). Export makes a video. manim's `-t`, `--format=gif`
-  and `-s` have no button.
-- [ ] **Voice-over** (L). Nothing helps to time clips to speech.
+- [ ] **Trimming makes a file** (S). `self.add_sound` always plays a whole file, so a trimmed sound is saved beside the
+  original.
+- [ ] **The microphone was tried only with a made-up one** (S), in the browser checks, not with real hardware.
 
 ### 3Blue1Brown's ManimGL files
 
-- [ ] **Not tried on his real files.** This was built and tested on scenes written in his style, because the build
-  machine can't reach his repository. The best next step is to open real ones and add what fails here.
-- [ ] **Pi creatures and other drawings of his own** (L). Labelled boxes stand in for them.
-- [ ] **Which part becomes which in an equation** (M). The pairs his `TransformMatchingTex(…, key_map=…)` gives are
-  dropped; manim matches the shapes by itself.
-- [ ] **Colours for words that overlap in a `Text`** (S). `t2c={"TexText": …, "Text": …}` fails in Community manim.
+- [ ] **Scenes that don't run** (L). [How many, and why](research/manimgl-coverage.md). Some need files or programs only
+  he has, or packages such as GPT-2's; some use his OpenGL shaders and raw point data; the rest are one-offs, each different.
+- [ ] **What looks different** (L). Shading, glow and textures are drawn plainly, and a line that gets wider along the
+  way has one width.
+- [ ] **His own artwork** (not fixable here). Pictures from his library that aren't in his public files are labelled
+  boxes.
+- [ ] **Files of 2019 and before** (L) haven't been measured. They were written for older versions of his manim.
 
 ### Checks we don't have
 
-- [ ] **LaTeX in the import measurements** (S). The figures in `import-fidelity.md` come from a machine without it.
-- [ ] **Browser checks in the automatic builds** (S). `scripts/ui_workflow.py` is run by hand. Its
-  accessibility part skips itself unless `AXE_JS` names a copy of `axe.min.js` (`npm pack axe-core`).
+- [ ] **The browser job hasn't run on GitHub yet** (S). It runs on the next pull request; its scenarios pass here.
+- [ ] **Windows and macOS** (M). Everything is checked on Linux with Chromium.
+- [ ] **His scenes next to his own renders** (L). Running to the end is checked, not whether the picture is the same.
 
 ---
 
@@ -108,6 +81,16 @@ Things that come in as a line of code on the timeline instead of an object with 
   know return the object (`align_to`, `add_line_to`, `save_state`…). They made the whole line code.
 - [x] **Shapes made in a loop** `*[Dot().shift(i * RIGHT) for i in range(5)]`: how many, the counter, and the shape's
   own settings. *Properties › Arguments.*
+- [x] **Several objects made in one line** `a, b = Dot(), Square()`: each has its settings; the line is written back
+  as it was.
+- [x] **Objects kept on the scene** `self.sq = Square()`, and **an object chosen by a condition**
+  `Square() if big else Circle()`.
+- [x] **Objects in a dictionary or a list**, also a list in a list and a loop in a loop: click one on the canvas, or
+  open it from its value step.
+- [x] **An animation kept in a variable** `move = Create(s)`: opens with an animation's settings.
+- [x] **Named functions as updaters** read like the lambda they are.
+- [x] **Comments** with a blank line under them, at the end of a scene, or in an empty block stay in the code.
+- [x] **A video made of several files** opens with the files it imports from.
 
 ### Shapes and layout
 
@@ -121,6 +104,11 @@ Things that come in as a line of code on the timeline instead of an object with 
   other objects are built from it the editor asks first.
 - [x] **Every setting explains itself**: over 1,300 had no help. A test keeps it that way.
 - [x] **Copy objects between scenes** (Ctrl+C, Ctrl+V), with what they are built from.
+- [x] **Arranged groups by hand**: drag a member past another to change the order, or away to change the gap.
+- [x] **Curve handles** on the canvas, for `CubicBezier` and for paths built call by call. *Geometry › Give it handles.*
+- [x] **Guides while dragging**: lines up with other objects' edges and centres. Alt goes without.
+- [x] **Classes of your own**: *Open the inside of Pi* shows what draws it as a scene, and *Done* writes it back
+  (`mathengine/drawing.py`).
 
 ### Animation and motion
 
@@ -130,6 +118,11 @@ Things that come in as a line of code on the timeline instead of an object with 
 - [x] **Functions**: a box for each coordinate, in maths (`sin(t)^2`).
 - [x] **Suggested functions that failed**: six animations and `plot_surface` started with a function of the wrong kind.
 - [x] **A copy with Auto-intro off** wasn't on screen. It is now.
+- [x] **Keyframes for a part**, and **recording a part**: `axes.x_axis.animate…`, also in a turned view.
+- [x] **Drawing an easing curve**: *Easing › Draw* writes `rate_func=bezier([0, …, 1])`.
+- [x] **Motion made of several rules**: each rule in a function has its own card.
+- [x] **Things that redraw every frame**: what is inside `always_redraw(lambda: …)` opens like a shape.
+- [x] **A path drawn by hand**: *Motion › Draw its path…* writes a `MoveAlongPath`.
 
 ### Camera and 3D
 
@@ -138,13 +131,31 @@ Things that come in as a line of code on the timeline instead of an object with 
 - [x] **Picking and moving objects where they are drawn** in a turned view; Shift moves them up and down.
 - [x] **Closing in on objects** and back (`self.camera.frame`).
 - [x] **Clicking a part on the canvas** (from the front): select the object, then click again.
+- [x] **Handles in a turned view**, and **clicking a part** in one.
+- [x] **Drawing at a height**: the **z** box next to the tools.
+- [x] **The camera's frame on the canvas** (key 0): drag it, or its corners.
 
 ### Sound and export
 
 - [x] **Choosing a sound file** with the file picker.
+- [x] **Sound on the timeline**: waveform, moving, trimming, cutting, volume, and heard in the preview
+  (`mathengine/sound.py`).
+- [x] **Voice-over**: record at the playhead; clips snap to where phrases begin, and the pauses can be set from them.
+- [x] **MOV and WebM with a clear background, GIF, a picture at the playhead**; captions as `.srt`.
+
+### 3Blue1Brown's ManimGL files
+
+- [x] **Tried on his real files**, with a script anyone can run again: [results](research/manimgl-coverage.md).
+- [x] **Pi characters**: drawn from scratch here (`mathengine/gl_library.py`), with his names for their moods. They aren't his
+  artwork.
+- [x] **Which part becomes which in an equation**: `key_map`, `matched_keys` and `matched_pairs` are kept.
+- [x] **Colours for words that overlap in a `Text`.**
+- [x] **Defaults in `CONFIG`**, as his classes of 2020 and before have them.
 
 ### Checks
 
 - [x] **Suggested functions are run by a test** (`tests/test_functions.py`), each as the editor inserts it.
 - [x] **Accessibility**: `axe` now finds nothing in the editor or the new panels. It had never been run on the library
   tiles, which each held a button inside a button.
+- [x] **LaTeX in the import measurements.** The machine has it now; the figures include those scenes.
+- [x] **Browser checks in the automatic builds**: a `browser` job in `ci.yml`, with `axe`.

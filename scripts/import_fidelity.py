@@ -406,7 +406,7 @@ def report(results: list[dict], sources: dict) -> str:
              "How much of real manim code becomes an editable scene, measured by `scripts/import_fidelity.py` "
              f"(manim {__import__('manim').__version__}, {FPS} fps, {SIZE[0]}×{SIZE[1]}). "
              "Scenes manim itself can't render here (OpenGL only, missing asset files, missing packages) are skipped "
-             "and left out of the numbers; scenes that only need LaTeX (not installed here) count in everything but "
+             "and left out of the numbers; scenes that only need LaTeX, where it isn't installed, count in everything but "
              "the comparisons with manim.", "",
              "Reading the numbers: a statement kept as a code step still runs exactly as written (the parity rows), "
              "but the editor can't show or change what it does: its objects aren't in the scene's object list, its "

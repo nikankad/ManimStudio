@@ -82,6 +82,74 @@ def test_words_that_overlap_are_coloured():
     assert runtime.run(res.doc, None, render=False).error is None
 
 
+def test_what_manimgl_draws_more_loosely():
+    res = importer.import_code(scene("""
+plane = ComplexPlane((-2, 2), (-2, 2))
+plane.add_coordinate_labels([1, 1j])
+line = Line(LEFT, RIGHT).set_stroke(YELLOW, width=[0, 6, 0])
+path = VMobject(stroke_width=[1, 2])
+path.set_points([LEFT, UP, RIGHT, DOWN, RIGHT])
+self.add(plane, line, Dot(path.get_anchors()[0]))
+self.play(line.animate.set_stroke(RED, [1, 4]), run_time=1)
+"""))
+    assert runtime.run(res.doc, None, render=False).error is None
+
+
+def test_defaults_kept_in_config():
+    code = """from manimlib import *
+class Board(Rectangle):
+    CONFIG = {"height": 3, "width": 5, "rows": 4, "color": RED}
+class Wide(Board):
+    CONFIG = {"width": 8}
+    def __init__(self, label, **kwargs):
+        super().__init__(**kwargs)
+        self.label = label
+        self.add(Text(f"{label} {self.rows}"))
+class S(Scene):
+    def construct(self):
+        b = Wide("a", rows=6)
+        self.add(b)
+        assert (round(b.width), round(b.height), b.rows) == (8, 3, 6), (b.width, b.height, b.rows)
+        self.wait()
+"""
+    res = importer.import_code(code, "S")
+    assert runtime.run(res.doc, None, render=False).error is None
+
+
+def test_a_shape_calling_its_own_methods():
+    code = """from manimlib import *
+class Tiles(VGroup):
+    def __init__(self, **kwargs):
+        super().__init__(*(Square() for _ in range(4)), **kwargs)
+        self.arrange_in_grid(n_rows=2, n_cols=2)
+        self.set_width(4, stretch=True)
+        self.set_backstroke(BLACK, 5)
+        self.apply_depth_test()
+class S(TeacherStudentsScene):
+    def construct(self):
+        self.add(Tiles())
+        self.student_says("hi", added_anims=[self.teacher.change, "thinking"])
+"""
+    out = codegen.generate(importer.import_code(code, "S").doc, latex=True).source
+    assert "self.arrange_in_grid(rows=2, cols=2)" in out and "self.stretch_to_fit_width(4)" in out, out
+    assert "self.set_stroke(BLACK, 5, background=True)" in out and "\n        self.apply_depth_test" not in out, out
+    assert runtime.run(importer.import_code(code, "S").doc, None, render=False).error is None
+
+
+def test_a_graph_over_x_and_y_is_a_surface():
+    res = importer.import_code(scene("""
+axes = ThreeDAxes((-2, 2), (-2, 2), (0, 2))
+g = axes.get_graph(lambda x, y: np.exp(-x**2 - y**2), color=RED, opacity=0.5)
+line = axes.get_graph(lambda x: x)
+plane = ComplexPlane((-2, 2), (-2, 2))
+dots = VGroup(Dot(p) for p in plane.n2p(np.array([1, 1j])))
+self.add(axes, g, line, dots)
+self.play(VFadeInThenOut(g, rate_func=smooth), LaggedStartMap(VFadeInThenOut, dots), LaggedStartMap(FadeOut, dots.copy(), remover=True))
+"""))
+    got = runtime.run(res.doc, None, render=False)
+    assert got.error is None, got.error
+
+
 def scene(body: str) -> str:
     lines = "\n".join("        " + ln for ln in body.strip("\n").split("\n"))
     return f"from manimlib import *\n\n\nclass S(Scene):\n    def construct(self):\n{lines}\n"

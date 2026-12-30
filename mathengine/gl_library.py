@@ -8,6 +8,7 @@ The interfaces are ManimGL's (MIT licence, Copyright (c) 2020-2023 3Blue1Brown L
 scratch: a pi with eyes and moods, not 3Blue1Brown's own artwork.
 """
 
+import inspect
 import itertools as it
 import random
 
@@ -64,6 +65,30 @@ def get_directories():
     import collections
 
     return collections.defaultdict(lambda: ".", output="media")
+
+
+def as_animations(given):
+    """Animations, where the oldest style has a method and what it is given: ``[pi.change, "happy", equation]``."""
+    out, at = [], 0
+    given = list(given)
+    while at < len(given):
+        one, at = given[at], at + 1
+        if inspect.ismethod(one) and isinstance(one.__self__, Mobject):
+            start = at
+            while at < len(given) and not inspect.ismethod(given[at]) and not isinstance(given[at], Animation):
+                at += 1
+            one = getattr(one.__self__.animate, one.__name__)(*given[start:at])
+        out.append(one)
+    return out
+
+
+def get_dist(a, b):
+    return np.linalg.norm(np.array(b) - a)
+
+
+class VFadeInThenOut(FadeIn):
+    def __init__(self, *mobjects, **kwargs):
+        super().__init__(*mobjects, **{"rate_func": there_and_back, "remover": True, **kwargs})
 
 
 class TransformMatchingPairs(TransformMatchingShapes):
@@ -179,6 +204,10 @@ def m_set_width(self, width, stretch=False, **kwargs):
     return self.rescale_to_fit(width, 0, stretch=stretch, **kwargs)
 
 
+def m_set_depth(self, depth, stretch=False, **kwargs):
+    return self.rescale_to_fit(depth, 2, stretch=stretch, **kwargs)
+
+
 def m_set_height(self, height, stretch=False, **kwargs):
     return self.rescale_to_fit(height, 1, stretch=stretch, **kwargs)
 
@@ -214,6 +243,20 @@ def m_set_radii(self, radii):
 
 def m_get_radii(self):
     return np.array([dot.width / 2 for dot in self])
+
+
+def m_get_unit_size(self):
+    """The length of 1 on a plane's first axis."""
+    return self.x_axis.get_unit_size()
+
+
+def m_fix_in_frame(self):
+    return self
+
+
+def m_substr_to_path_count(self, substr):
+    """How many letters of a text these are."""
+    return len("".join(substr.split()))
 
 
 def m_get_radius(self):
@@ -1034,7 +1077,7 @@ class PiCreatureScene(Scene):
         old = [FadeOut(pi.bubble) for pi in self.pi_creatures if pi.bubble]
         for pi in self.pi_creatures:
             pi.bubble = None
-        self.play(*old, PiCreatureBubbleIntroduction(pi_creature, content, target_mode=target_mode, look_at=look_at, bubble_type=bubble_type, **kwargs), *(added_anims or ()), **play)
+        self.play(*old, PiCreatureBubbleIntroduction(pi_creature, content, target_mode=target_mode, look_at=look_at, bubble_type=bubble_type, **kwargs), *as_animations(added_anims or ()), **play)
 
     def pi_creature_says(self, *args, **kwargs):
         pi, *rest = args if isinstance(args[0], PiCreature) else (self.pi_creature, *args)
@@ -1065,7 +1108,7 @@ class PiCreatureScene(Scene):
         self.play(self.pi_creature.change(mode))
 
     def look_at(self, thing_to_look_at, pi_creatures=None, added_anims=None, **kwargs):
-        self.play(*[pi.animate.look_at(thing_to_look_at) for pi in (pi_creatures or self.pi_creatures)], *(added_anims or []), **kwargs)
+        self.play(*[pi.animate.look_at(thing_to_look_at) for pi in (pi_creatures or self.pi_creatures)], *as_animations(added_anims or []), **kwargs)
 
     def play_all_creatures_look_at(self, thing, **kwargs):
         self.look_at(thing, **kwargs)
@@ -1123,7 +1166,7 @@ class TeacherStudentsScene(PiCreatureScene):
 
     def play_student_changes(self, *modes, look_at=None, added_anims=(), **kwargs):
         timing = {k: v for k, v in kwargs.items() if k in ("lag_ratio", "run_time")}
-        self.play(self.change_students(*modes, look_at=look_at, **timing), *(added_anims or ()))
+        self.play(self.change_students(*modes, look_at=look_at, **timing), *as_animations(added_anims or ()))
 
     change_student_modes = play_student_changes
 
@@ -1137,7 +1180,7 @@ class TeacherStudentsScene(PiCreatureScene):
 
     def teacher_holds_up(self, mobject, target_mode="raise_right_hand", added_anims=None, **kwargs):
         mobject.move_to(self.hold_up_spot, DOWN)
-        self.play(FadeIn(mobject, shift=UP), self.teacher.change(target_mode, mobject), *(added_anims or []), **kwargs)
+        self.play(FadeIn(mobject, shift=UP), self.teacher.change(target_mode, mobject), *as_animations(added_anims or []), **kwargs)
 
 
 class OpeningQuote(Scene):
