@@ -58,7 +58,16 @@ function bounceOut(t: number) {
   return n * (t -= 2.625 / d) * t + 0.984375;
 }
 
+/** The heights of an easing drawn by hand, `bezier([0, 0.1, 1.2, 1])`: its points at even times, pulling the curve. */
+export function drawnEase(src: string | undefined): number[] | null {
+  const m = (src ?? '').trim().match(/^bezier\(\s*\[([^[\]]*)\]\s*\)$/);
+  const vs = m && m[1].split(',').filter((x) => x.trim()).map(Number);
+  return vs && vs.length > 1 && vs.every(Number.isFinite) ? vs : null;
+}
+
 export function rateFn(name: string | undefined): (t: number) => number {
+  const drawn = drawnEase(name);
+  if (drawn) return (t) => drawn.reduce((v, p, k) => v + binom(drawn.length - 1, k) * (1 - t) ** (drawn.length - 1 - k) * t ** k * p, 0);
   const n = (name || 'smooth').trim().replace(/^rate_functions\./, '');
   if (base[n]) return base[n];
   const m = n.match(/^ease_(in_out|in|out)_(\w+)$/);

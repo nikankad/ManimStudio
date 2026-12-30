@@ -2,8 +2,8 @@
 // values to set (`b.add_updater(lambda m, dt: m.rotate(45 * DEGREES * dt))`); one written by hand that says the same is
 // recognised, and any other stays code.
 
-import { uid, updateDoc, placeStepAt, getState, selectClips, frameSnap, setState, addShape } from './store';
-import type { Rule } from './timeline';
+import { addAnimation, asOneEdit, uid, updateDoc, placeStepAt, getState, selectClips, frameSnap, setState, addShape } from './store';
+import { findAnim, type Rule } from './timeline';
 import type { SceneDoc } from './types';
 import { type Fn, writeDef } from './functions';
 import { type Call, formatChain, parseChain, renameIdentifiers } from './pyparse';
@@ -148,6 +148,18 @@ export function removeMotion(r: Rule) {
 }
 
 export const selectMotion = (r: Rule) => (setState({ time: frameSnap(r.start), showVideo: false }), r.object ? undefined : selectClips([r.id]));
+
+/** An object goes along a curve: `path = VMobject().set_points_smoothly([…])`, then `MoveAlongPath(dot, path)` at the playhead. */
+export function alongPath(name: string, code: string) {
+  asOneEdit(() => {
+    const start = getState().time;
+    const id = addShape({ ctor: 'VMobject', name: `${name}_path`, chain: code, intro: null }); // (nothing draws it: it is only a way to go)
+    setState({ time: start });
+    const path = getState().doc.objects.find((o) => o.id === id)!.name;
+    const clip = addAnimation('MoveAlongPath', name);
+    updateDoc((d) => void (findAnim(d, clip)!.anim.args = { path }));
+  });
+}
 
 /** A line drawn behind an object as it moves, from the playhead on: `TracedPath(dot.get_center)`. */
 export function leaveTrail(name: string, fades: boolean) {

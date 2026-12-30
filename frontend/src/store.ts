@@ -23,6 +23,8 @@ export interface AppState {
   path: string | null;
   dirty: boolean;
   selection: Selection;
+  drawLevel: number; // the height (z) things are drawn at in a turned 3D view
+  drawPath: string | null; // the object the curve being drawn is a path for (MoveAlongPath)
   partBox: { object: string; expr: string; box: [number, number, number, number]; whole: [number, number, number, number] } | null; // a part pointed at in Properties (and all of its object), as created: outlined on the canvas
   time: number;
   frame: RunResult | null;
@@ -79,6 +81,8 @@ let state: AppState = {
   doc: emptyDoc(),
   previewDoc: null,
   partBox: null,
+  drawLevel: 0,
+  drawPath: null,
   path: null,
   dirty: false,
   selection: null,
@@ -714,7 +718,7 @@ function createWhereIntroduced(d: SceneDoc, obj: SceneObject, step: string | und
   }
 }
 
-export function addObject(ctor: string, pos: [number, number] | null, targetName?: string, at?: At, initial?: Args): string {
+export function addObject(ctor: string, pos: [number, number, number?] | null, targetName?: string, at?: At, initial?: Args): string {
   const entry = state.catalog?.mobjects.find((m) => m.name === ctor);
   const args: Record<string, string> = {};
   for (const [k, v] of Object.entries(entry?.starter ?? {})) args[k] = v === '@target' ? targetName ?? '' : v;
@@ -725,7 +729,7 @@ export function addObject(ctor: string, pos: [number, number] | null, targetName
   let end = state.time;
   updateDoc((d) => {
     const name = uniqueName(d, snake(ctor.split('.').pop() || 'obj'));
-    const obj: SceneObject = { id: uid('o'), name, ctor, args, pos, chain: '' };
+    const obj: SceneObject = { id: uid('o'), name, ctor, args, pos: pos && (pos[2] ? [pos[0], pos[1], pos[2]] : [pos[0], pos[1]]), chain: '' };
     newId = obj.id;
     d.objects.push(obj);
     if (intro) {

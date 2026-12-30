@@ -5,6 +5,7 @@
 // the code stays the user's code and reads back the same. Adding a keyframe adds a plain `.animate` clip (`Rotate`
 // for rotation) that ends at the playhead.
 
+import { drawnEase } from './components/rates';
 import { closing, evalNumber, evalVector, fmtNum, splitTop } from './pyparse';
 import {
   EPS, findAnim, isMeasured, landing, layout, newAnim, numSrc, placeSteps, playStep, removeIds, setAnimDuration,
@@ -187,6 +188,8 @@ type Measured = Map<string, MeasuredClip>;
 /** Only known endpoints are inferred without a render. Custom rate functions need manim's measurement. */
 function endProgress(rate: string | undefined, curve: number[] | undefined): number | undefined {
   if (curve?.length) return curve[curve.length - 1];
+  const drawn = drawnEase(rate);
+  if (drawn) return drawn[drawn.length - 1];
   const name = (rate ?? 'smooth').trim().replace(/^rate_functions\./, '');
   if (['there_and_back', 'there_and_back_with_pause', 'wiggle'].includes(name)) return 0;
   if (['linear', 'smooth', 'smoothstep', 'smootherstep', 'rush_into', 'rush_from', 'slow_into', 'double_smooth',

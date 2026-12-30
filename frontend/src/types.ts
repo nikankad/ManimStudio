@@ -321,6 +321,7 @@ export interface ObjInfo {
   path?: Pt[]; // sampled outline (graphs, circles) for snapping
   axes?: { origin: Pt; ux: Pt; uy: Pt; x_range: [number, number]; y_range: [number, number] };
   parts?: { id: string; box: [number, number, number, number] | null }[];
+  flat?: Pick<ObjInfo, 'geom' | 'path' | 'axes'>; // in a turned view: what it is there, not as seen
   layer?: number | null; // drawing order at this time: higher is drawn later (on top); null when nothing of it is on screen
 }
 
@@ -381,7 +382,7 @@ export type Selection =
   | null;
 
 /** Canvas tool. */
-export type Tool = 'select' | 'point' | 'line' | 'arrow' | 'circle' | 'rect' | 'polygon' | 'curve' | 'orbit';
+export type Tool = 'select' | 'point' | 'line' | 'arrow' | 'circle' | 'rect' | 'polygon' | 'curve' | 'orbit' | 'frame';
 
 /** How something is drawn at the start (mathengine/parts.py look_of); null: its shapes differ. Colours: hex, or several for a gradient. */
 export type Drawn = Partial<Record<string, string | string[] | number | null>>;

@@ -495,8 +495,8 @@ export function GeometrySection({ obj }: { obj: SceneObject }) {
       {shape.kind === 'path' && (
         <button className="ghost small" title="Every stretch gets handles that bend it, as in a drawing program: .add_cubic_bezier_curve_to(…)" onClick={() => updateDoc((d) => {
           const o = d.objects.find((x) => x.id === obj.id)!;
-          const code = withHandles(shape.vertices, shape.smooth);
-          o.chain = o.chain.replace(pathCode(shape.vertices, shape.smooth), () => code);
+          const code = withHandles(shape.vertices, shape.smooth, shape.z);
+          o.chain = o.chain.replace(pathCode(shape.vertices, shape.smooth, shape.z), () => code);
           const call = /\.set_points_(?:smoothly|as_corners)\(/.exec(o.chain); // (written another way: found in the code)
           if (call) { const end = closing(o.chain, call.index + call[0].length - 1); o.chain = o.chain.slice(0, call.index) + code + o.chain.slice(end + 1); }
           o.chain_layout = [o.chain];

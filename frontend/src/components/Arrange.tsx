@@ -7,7 +7,7 @@ import { arrangerOf, membersOf } from '../construct';
 import { readFunction, writeDef, type Fn } from '../functions';
 import { leaveTrail, motionCalls, MOTIONS, readCall, readMotion, removeMotion, selectMotion, setMotion, setUpdater, startMotion, stopMotion, type MotionField } from '../motion';
 import { formatChain, parseChain, type Call } from '../pyparse';
-import { docLayout, params, selectObjects, timecode, updateDoc, useStore } from '../store';
+import { docLayout, params, selectObjects, setState, timecode, updateDoc, useStore } from '../store';
 import { rules, type Rule } from '../timeline';
 import type { SceneDoc, SceneObject } from '../types';
 import { ChainEditor, useChainClass } from './Arguments';
@@ -166,6 +166,7 @@ export function MotionSection({ obj }: { obj: SceneObject }) {
       {mine.map(card)}
       <div className="chips">
         {running && <button className="chip" title={`${obj.name}.clear_updaters()`} onClick={() => stopMotion(obj.name)}>Stop here</button>}
+        <button className="chip" title="Draw where it goes on the canvas: MoveAlongPath(…)" onClick={() => setState({ tool: 'curve', drawPath: obj.name })}>Draw its path…</button>
         <button className="chip" title={`A line behind it from here on: TracedPath(${obj.name}.get_center)`} onClick={() => leaveTrail(obj.name, false)}>Leave a trail</button>
         <button className="chip" title="A trail that fades after a second" onClick={() => leaveTrail(obj.name, true)}>Fading trail</button>
       </div>

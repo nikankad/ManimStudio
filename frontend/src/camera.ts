@@ -3,7 +3,7 @@
 
 import { evalNumber, fmtNum } from './pyparse';
 import { addStep, asOneEdit, docLayout, frameSnap, getState, placeAt, placeStepAt, setState, toast, uid, updateDoc } from './store';
-import { layout, newAnim } from './timeline';
+import { findAnim, layout, newAnim, walk } from './timeline';
 import type { SceneDoc, Step } from './types';
 
 export type Angle = 'phi' | 'theta' | 'gamma' | 'zoom';
@@ -88,6 +88,26 @@ function moveFrame(chain: string) {
     start = placeAt(d, [a]);
   });
   setState({ time: frameSnap(start + 1), showVideo: false });
+}
+
+/** What the picture shows at the playhead: changes the move that ends there (or runs there), else adds one; at the very start, how the scene begins. */
+export function framePicture(center: [number, number], width: number) {
+  const { doc, time } = getState();
+  const base = frameBase(doc);
+  const chain = `.set(width=${fmtNum(width, 2)}).move_to(np.array([${fmtNum(center[0], 2)}, ${fmtNum(center[1], 2)}, 0]))`;
+  const lay = docLayout();
+  const mine = doc.timeline.flatMap((s) => [...walk(s.anims)]).find((a) => {
+    const sp = lay.anims.get(a.id);
+    return !a.disabled && a.cls === 'animate' && a.target === 'self.camera.frame' && sp && sp.start < time - 1e-3 && time <= sp.end + 1e-3;
+  });
+  if (mine) return updateDoc((d) => void (findAnim(d, mine.id)!.anim.chain = chain));
+  if (time > 1e-3) return moveFrame(chain);
+  updateDoc((d) => {
+    if (base) d.scene.base = base;
+    const first = d.timeline.find((s) => s.kind === 'play' || s.kind === 'wait' || s.target === 'self.camera.frame');
+    if (first?.kind === 'apply') first.chain = chain;
+    else d.timeline.unshift({ id: uid('s'), kind: 'apply', target: 'self.camera.frame', chain });
+  });
 }
 
 /** The picture closes in on objects: `self.camera.frame.animate.set(width=a.width * 1.6).move_to(a)`. */

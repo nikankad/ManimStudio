@@ -2926,7 +2926,127 @@ class Hand(Scene):
         assert not pg.errors, pg.errors
 
 
-SCENARIOS = [held_values, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
+def drawn_motion(b):
+    """Motion drawn by hand: an easing curve, the path an object goes along, the camera's frame, and shapes in a turned view"""
+    folder = tempfile.mkdtemp(prefix="manim-studio-ui-")
+    path = os.path.join(folder, "motion.py")
+    open(path, "w").write("""from manim import *
+
+
+class Motion(Scene):
+    def construct(self):
+        d = Dot()
+        self.add(d)
+        self.play(d.animate.shift(RIGHT))
+        self.wait()
+""")
+
+    def dragger(pg, at):
+        def drag(*points):
+            pg.mouse.move(*at(*points[0]))
+            pg.mouse.down()
+            for p in points[1:]:
+                pg.mouse.move(*at(*p), steps=6)
+            pg.mouse.up()
+        return drag
+
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        drag = dragger(pg, at)
+        start = saved()
+        settled()
+
+        pg.locator(".tl-lanes .clip.anim").first.click()
+        insp.get_by_role("button", name="Draw", exact=True).click()
+        assert "d.animate(rate_func=bezier([0, 0, 1, 1])).shift(RIGHT)" in saved(), saved()
+        pull = insp.get_by_role("slider", name="Pull 2")
+        box = pull.bounding_box()
+        pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        pg.mouse.down()
+        pg.mouse.move(box["x"] + box["width"] / 2, box["y"] - 10, steps=5)
+        pg.mouse.up()
+        m = re.search(r"bezier\(\[0, 0, (1\.\d+), 1\]\)", saved())
+        assert m, saved()
+        insp.get_by_role("button", name="+ point").click()
+        assert re.search(r"bezier\(\[0, 0, [\d.]+, [\d.]+, 1\]\)", saved()), saved()
+        while saved() != start:
+            undo()
+
+        seek_end()
+        pick("d")
+        insp.get_by_role("button", name="Draw its path…").click()
+        drag((1.2, 0.2), (2, 1.5), (3, 0), (4, 1.5))
+        src = saved()
+        assert re.search(r"d_path = VMobject\(\)\.set_points_smoothly\(\[np\.array\(\[1, 0, 0\]\)", src) and "MoveAlongPath(d, path=d_path)" in src, src
+        assert "self.add(d_path)" not in src
+        settled()
+        assert not pg.locator(".error-bar").count(), pg.locator(".error-bar").inner_text()
+        undo()
+        assert saved() == start, saved()
+
+        # the camera's frame: half as big in its own tool, so there is room to move it
+        seek_end()
+        pg.keyboard.press("0")
+        pg.locator(".framing .picture").wait_for()
+        drag((0, 0), (1, 0.5))  # (twice as far there)
+        src = saved()
+        assert "class Motion(MovingCameraScene):" in src and "self.camera.frame.animate.set(width=14.22).move_to(np.array([2, 1, 0]))" in src, src
+        settled()
+        pg.wait_for_timeout(500)
+        corner = pg.locator(".framing .handle").nth(3).bounding_box()
+        pg.mouse.move(corner["x"] + 5, corner["y"] + 5)
+        pg.mouse.down()
+        mid = pg.locator("svg.overlay").bounding_box()
+        pg.mouse.move(mid["x"] + mid["width"] * 0.625, mid["y"] + mid["height"] * 0.625, steps=6)
+        pg.mouse.up()
+        src = saved()
+        assert re.search(r"\.set\(width=7(\.\d+)?\)\.move_to\(np\.array\(\[2, 1, 0\]\)\)", src) and src.count("camera.frame") == 1, src
+        pg.keyboard.press("1")
+        assert not pg.errors, pg.errors
+
+    path = os.path.join(folder, "deep.py")
+    open(path, "w").write("""from manim import *
+
+
+class Deep(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=60 * DEGREES, theta=-90 * DEGREES)
+        l = Line(np.array([-3, 0, 0]), np.array([0, 0, 0]))
+        self.add(l)
+        self.wait(1)
+""")
+    with editor(path) as (url, home):
+        context, pg = page_in(b, url, 1500, 1300)
+        pg.wait_for_selector(".tl-lanes .clip")
+        pg.set_default_timeout(8000)
+        insp, pick, saved, settled, at, undo, seek_end = canvas_tools(pg)
+        drag = dragger(pg, at)
+        start = saved()
+        settled()
+        pick("l")
+        pg.wait_for_timeout(700)
+        drag((0, 0), (2, 0))
+        src = saved()
+        assert "l = Line(np.array([-3, 0, 0]), np.array([2, 0, 0]))" in src or "Line(start=np.array([-3, 0, 0]), end=np.array([2, 0, 0]))" in src, src
+        undo()
+        assert saved() == start, saved()
+        # drawn at a height
+        pg.keyboard.press("6")
+        z = pg.locator(".monitor-title .entry .scrub")
+        z.click()
+        pg.locator(".monitor-title .scrub-edit").fill("2")
+        pg.locator(".monitor-title .scrub-edit").press("Enter")
+        pg.mouse.click(*at(1, 1.5))
+        pg.mouse.click(*at(3, 2.5))
+        src = saved()
+        assert re.search(r"rectangle\.move_to\(np\.array\(\[[-\d.]+, [-\d.]+, 2\]\)\)", src), src
+        assert not pg.errors, pg.errors
+
+
+SCENARIOS = [held_values, drawn_motion, by_hand, moving_parts, every_frame, repeated_shapes, arranging, deep_space, configuring, scenes, manimgl, recovery, leaving, shortcuts, system_keys, timeline_keys, timeline_edit, clip_roles, track_heights, add_tracks, timeline_fixes, editing_fixes, drawing_order, retiming, keyframe_controls, keyframe_regressions, relative_keys, code_highlight, computed_steps, blocks, updaters, record_in_loop, definitions, repeat_loops, text_values, wording, markers, work_area, preview_freshness, try_this, broken_files, early_settings, failing_backend, dropped_files, preferences, toolbar, export, accessibility]
 
 
 def main() -> int:

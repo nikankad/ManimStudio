@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { currentActions, type Action } from '../actions';
 import { FOLLOW_KINDS, geoType, graphAxes, isCoupled, isFollow, isRedraw, literal, ownsPosition, soleParam, standsAlone } from '../construct';
-import { cameraAt, is3D, moveCamera, setCamera } from '../camera';
+import { cameraAt, frameBase, framePicture, is3D, moveCamera, setCamera } from '../camera';
 import { dist, dragHandle, freeShape, handlesOf, isClosed, nearestOnPath, nearestOnSegment, pathCode, shapeCenter, simplify, writeShape, type Shape } from '../geometry';
 import { commitPart, previewPart, usePartNow } from '../parts';
 import { onLevel, raised, seen } from '../view3d';
@@ -13,6 +13,8 @@ import {
   timecode, toast, toggleObjectSelection, type Center, type TransformDelta, useStore,
   selectClips, updateDoc,
 } from '../store';
+import { alongPath } from '../motion';
+import { ScrubNumber } from './ParamField';
 import { arrangedIn, rearrange, type Arranged } from '../arrange';
 import type { ObjInfo, Pt, SceneDoc, SceneObject, Tool } from '../types';
 import { DND_TYPE, type DragPayload } from './Library';
@@ -74,10 +76,14 @@ export const TOOLS: { tool: Tool; key: string; label: string; icon: string; hint
 ];
 const ORBIT = { tool: 'orbit' as Tool, key: '9', label: 'Turn the view', icon: '⟲', hint: 'Turn the view (9): drag to look from elsewhere. With Record on, the camera moves there from the playhead on.' };
 
+const FRAME = { tool: 'frame' as Tool, key: '0', label: 'Frame the picture', icon: '⛶', hint: 'Frame the picture (0): see the scene from further away and drag the camera’s frame to what it shows at the playhead.' };
+/** The tools this scene has. */
+const toolsOf = (doc: SceneDoc) => [...TOOLS, ...(is3D(doc) ? [ORBIT] : []), ...(frameBase(doc) !== undefined ? [FRAME] : [])];
+
 const ENTRY_HINT: Record<Tool, string[]> = {
   select: [], point: ['x, y'], line: ['x, y of start', 'x, y of end'], arrow: ['x, y of start', 'x, y of end'],
   circle: ['x, y of center', 'radius'], rect: ['x, y of a corner', 'width, height'], polygon: ['x, y of next vertex'],
-  curve: ['x, y of next point'], orbit: [],
+  curve: ['x, y of next point'], orbit: [], frame: [],
 };
 
 /** The preview video that failed to play (told once). */
@@ -131,14 +137,15 @@ export function Viewport() {
   }, [aspect]);
 
   useEffect(() => requestFrame(), [size.w]);
-  useEffect(() => setDraft(null), [tool]);
+  useEffect(() => setFraming(null), [frame, tool]); // (drawn from there now)
+  useEffect(() => { setDraft(null); if (tool !== 'curve') setState({ drawPath: null }); }, [tool]);
 
   // Tool shortcuts (1–9), Enter finishes a polygon or a curve, Escape cancels a drawing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = [...TOOLS, ...(is3D(getState().doc) ? [ORBIT] : [])].find((x) => x.key === e.key);
+      const t = toolsOf(getState().doc).find((x) => x.key === e.key);
       if (t) {
         setState({ tool: t.tool });
         e.preventDefault();
@@ -197,7 +204,9 @@ export function Viewport() {
     if (v && showVideo && !playing && Math.abs(v.currentTime - time) > 0.01) v.currentTime = time;
   }, [time, playing, showVideo]);
 
-  const cam = frame?.camera ?? { center: [0, 0] as [number, number], width: 8 * aspect, height: 8 };
+  const shot = frame?.camera ?? { center: [0, 0] as [number, number], width: 8 * aspect, height: 8 };
+  // framing the picture: seen from further away, so there is room round the frame to move it to
+  const cam = tool === 'frame' ? { ...shot, width: shot.width * 2, height: shot.height * 2 } : shot;
   const view = frame?.camera?.view?.turned ? frame.camera.view : null; // a 3D scene seen from somewhere else than the front
   const toPx = (x: number, y: number): [number, number] => [
     ((x - cam.center[0]) / cam.width + 0.5) * size.w,
@@ -212,8 +221,15 @@ export function Viewport() {
     return toScene(e.clientX - r.left, e.clientY - r.top);
   };
   /** Where a point of the x–y plane is drawn, and what point of it is under the pointer (3D: the view can be turned). */
-  const floorPx = (x: number, y: number): [number, number] => (view ? toPx(...seen(view, cam.center, [x, y, 0])) : toPx(x, y));
-  const floorPoint = (p: Pt): Pt | null => (view ? onLevel(view, cam.center, p) : p);
+  const level = useStore((s) => s.drawLevel) * (view ? 1 : 0);
+  const drawPath = useStore((s) => s.drawPath);
+  const floorPx = (x: number, y: number): [number, number] => (view ? toPx(...seen(view, cam.center, [x, y, level])) : toPx(x, y));
+  const frameRef = useRef<{ start: Pt; resize: boolean; from: { center: Pt; width: number } } | null>(null);
+  const [framing, setFraming] = useState<{ center: Pt; width: number } | null>(null);
+  const picture = framing ?? { center: shot.center as Pt, width: shot.width };
+  const floorPoint = (p: Pt): Pt | null => (view ? onLevel(view, cam.center, p, level) : p);
+  /** A point at the height `z`, as a handle is seen and dragged. */
+  const levelPx = (p: Pt, z = 0): [number, number] => (view ? toPx(...seen(view, cam.center, [p[0], p[1], z])) : toPx(...p));
   const unit = cam.width / size.w; // scene units per pixel
   const snapPt = ([x, y]: [number, number]): [number, number] =>
     snap ? [Math.round(x * 4) / 4, Math.round(y * 4) / 4] : [Math.round(x * 100) / 100, Math.round(y * 100) / 100];
@@ -221,6 +237,8 @@ export function Viewport() {
   const objects = frame?.objects ?? [];
   const visible = objects.filter((o) => (o.visible || o.shown) && o.box);
   const objOf = (id: string) => doc.objects.find((o) => o.id === id);
+  const axesOf = (id: string) => { const i = infoOf(id); return i?.flat?.axes ?? i?.axes; };
+  const geomOf = (id: string) => { const i = infoOf(id); return i?.flat?.geom ?? i?.geom; };
   const infoOf = (id: string) => objects.find((o) => o.id === id);
 
   /** Distance from p to an object's drawn geometry (lines, curves, outlines) or box. */
@@ -318,7 +336,7 @@ export function Viewport() {
     if (s.curve?.type === 'graph') {
       const g = objOf(s.curve.id)!;
       const ax = graphAxes(g, doc);
-      const a = ax && infoOf(ax.id)?.axes;
+      const a = ax && axesOf(ax.id);
       const x = a ? toAxes(a, s.pt)[0] : 0;
       return void createLinked({ ctor: 'Dot', name: 'P', link: { kind: 'on_graph', graph: g.id, x: fmt(x) } });
     }
@@ -327,7 +345,7 @@ export function Viewport() {
       const ang = c?.kind === 'circle' ? Math.atan2(s.pt[1] - c.center[1], s.pt[0] - c.center[0]) : 0;
       return void createLinked({ ctor: 'Dot', name: 'P', link: { kind: 'on_circle', circle: s.curve.id, angle: fmt(ang) } });
     }
-    void addObject('Dot', s.pt);
+    void addObject('Dot', [...s.pt, level]);
   };
 
   const finishLine = (a: Snap, b: Snap, arrow: boolean) => {
@@ -335,7 +353,7 @@ export function Viewport() {
     if (a.obj && b.obj && a.obj !== b.obj)
       return void createLinked({ ctor, args: arrow ? { buff: '0' } : {}, name: `seg_${objOf(a.obj)!.name}${objOf(b.obj)!.name}`, link: { kind: 'segment', a: a.obj, b: b.obj } });
     if (dist(a.pt, b.pt) < 1e-3) return toast('The endpoints are the same point');
-    void addObject(ctor, null, undefined, undefined, { start: fmtV(a.pt), end: fmtV(b.pt), ...(arrow ? { buff: '0' } : {}) });
+    void addObject(ctor, null, undefined, undefined, { start: fmtV(a.pt, level), end: fmtV(b.pt, level), ...(arrow ? { buff: '0' } : {}) });
   };
 
   const finishCircle = (c: Snap, r: Snap | number) => {
@@ -343,13 +361,13 @@ export function Viewport() {
     const radius = typeof r === 'number' ? r : dist(c.pt, r.pt);
     if (radius < 1e-3) return toast('The radius is zero');
     if (c.obj) return void createLinked({ ctor: 'Circle', name: 'circle', args: { radius: fmt(radius) }, link: { kind: 'attach', to: c.obj, offset: [0, 0] } });
-    void addObject('Circle', c.pt, undefined, undefined, { radius: fmt(radius) });
+    void addObject('Circle', [...c.pt, level], undefined, undefined, { radius: fmt(radius) });
   };
 
   const finishRect = (a: Pt, b: Pt) => {
     const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
     if (w < 1e-3 || h < 1e-3) return toast('The rectangle has no area');
-    void addObject('Rectangle', [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], undefined, undefined, { width: fmt(w), height: fmt(h) });
+    void addObject('Rectangle', [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, level], undefined, undefined, { width: fmt(w), height: fmt(h) });
   };
 
   function finishPolygon(pts: Snap[]) {
@@ -357,7 +375,7 @@ export function Viewport() {
     if (pts.length < 3) return;
     const ids = pts.map((p) => p.obj);
     if (ids.every(Boolean) && new Set(ids).size === ids.length) return void createLinked({ ctor: 'Polygon', name: 'polygon', link: { kind: 'polygon', points: ids as string[] } });
-    void addObject('Polygon', null, undefined, undefined, { '*': pts.map((p) => fmtV(p.pt)).join(', ') });
+    void addObject('Polygon', null, undefined, undefined, { '*': pts.map((p) => fmtV(p.pt, level)).join(', ') });
   }
 
   function finishCurve(pts: Pt[], byHand = false) {
@@ -365,7 +383,14 @@ export function Viewport() {
     const vs = pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-3);
     if (vs.length < 2) return;
     if (byHand && vs.length > 3 && dist(vs[0], vs[vs.length - 1]) < 14 * unit) vs[vs.length - 1] = vs[0]; // it came back to where it began
-    addShape({ ctor: 'VMobject', name: 'curve', args: { color: 'YELLOW' }, chain: pathCode(vs, true) });
+    const goes = drawPath && getState().doc.objects.find((o) => o.name === drawPath);
+    if (goes) {
+      const at = infoOf(goes.id)?.center; // it starts from where it is
+      if (at && dist(at, vs[0]) > 1e-2) vs.unshift([Math.round(at[0] * 100) / 100, Math.round(at[1] * 100) / 100]);
+      alongPath(goes.name, pathCode(vs, true, level));
+      return setState({ tool: 'select', drawPath: null });
+    }
+    addShape({ ctor: 'VMobject', name: 'curve', args: { color: 'YELLOW' }, chain: pathCode(vs, true, level) });
   }
 
   /** Feed one click (or exact entry) to the active drawing tool. */
@@ -442,7 +467,8 @@ export function Viewport() {
     // Constructed objects: moving them edits their construction (offset, parameter…) instead.
     if (handle === 'move' && o && ownsPosition(o)) {
       if (!moveTarget(o)) return toast(redrawHint(o));
-      setGeoDrag({ id: info.id, handle: 'move', start: localPoint(e, svg), moved: false, last: localPoint(e, svg) });
+      const at = overLevel(localPoint(e, svg), info.id);
+      if (at) setGeoDrag({ id: info.id, handle: 'move', start: at, moved: false, last: at });
       return;
     }
     setDrag({ id: info.id, handle, start: localPoint(e, svg), center: info.z ? [center[0], center[1], info.z] : center, box: b, delta: {}, moved: false,
@@ -508,6 +534,12 @@ export function Viewport() {
         dy = sy - cy;
       }
       return { move: [dx, dy] };
+    }
+    if (view) { // turned and sized on the level it is on
+      const a = onLevel(view, cam.center, d.start, cz), b = onLevel(view, cam.center, p, cz);
+      if (!a || !b) return {};
+      p = b;
+      d = { ...d, start: a };
     }
     if (d.handle === 'rot') {
       const a0 = Math.atan2(d.start[1] - cy, d.start[0] - cx), a1 = Math.atan2(p[1] - cy, p[0] - cx);
@@ -624,17 +656,17 @@ export function Viewport() {
       if (l.kind === 'on_graph') {
         const gr = d.objects.find((x) => x.id === l.graph);
         const ax = gr && graphAxes(gr, d);
-        const a = ax && infoOf(ax.id)?.axes;
+        const a = ax && axesOf(ax.id);
         if (!a) return false;
         return setExpr(d, o, 'x', toAxes(a, p)[0], rec);
       }
       if (l.kind === 'on_circle') {
-        const c = infoOf(l.circle)?.geom;
+        const c = geomOf(l.circle);
         if (c?.kind !== 'circle') return false;
         return setExpr(d, o, 'angle', Math.atan2(p[1] - c.center[1], p[0] - c.center[0]), rec);
       }
       if (l.kind === 'coords') {
-        const a = infoOf(l.axes)?.axes;
+        const a = axesOf(l.axes);
         if (!a) return false;
         const [x, y] = toAxes(a, snap ? snapPt(p) : p);
         const okX = setExpr(d, o, 'x', x, rec);
@@ -659,7 +691,7 @@ export function Viewport() {
       const gid = (l as { graph?: string }).graph;
       const gr = gid ? d.objects.find((x) => x.id === gid) : undefined;
       const ax = gr && graphAxes(gr, d);
-      const a = ax && infoOf(ax.id)?.axes;
+      const a = ax && axesOf(ax.id);
       if (!a) return false;
       let x = toAxes(a, p)[0];
       if (snap) x = Math.round(x * 4) / 4;
@@ -669,6 +701,8 @@ export function Viewport() {
   };
 
   const original = (id: string) => getState().doc.objects.find((o) => o.id === id);
+  /** The point of an object's own level (its height) under the pointer; as it is, seen from the front. */
+  const overLevel = (p: Pt, id: string): Pt | null => (view ? onLevel(view, cam.center, p, infoOf(id)?.z ?? 0) : p);
   const snapHandle = (p: Pt, self: string): Pt => {
     const s = snapTo(p, new Set([self]));
     return s.pt;
@@ -676,7 +710,8 @@ export function Viewport() {
 
   /** Handles shown for the selected object: its defining parameters or its construction's inputs. */
   const geoHandles = (o: SceneObject | undefined, info: ObjInfo | undefined): { id: string; pt: Pt; title: string; from?: Pt; kind: 'geo' | 'src' | 'bound' }[] => {
-    if (!o || !info || view) return []; // (their places are those seen from the front)
+    if (!o || !info) return [];
+    if (view) info = { ...info, ...info.flat }; // (where it is, not where it is seen)
     if (!o.link || standsAlone(o)) {
       const shape = freeShape(o);
       if (!shape || shape.kind === 'point') return [];
@@ -699,7 +734,7 @@ export function Viewport() {
     if (l.kind === 'area' || l.kind === 'riemann' || l.kind === 'tangent' || l.kind === 'secant') {
       const gr = objOf(l.graph);
       const ax = gr && graphAxes(gr, doc);
-      const a = ax && infoOf(ax.id)?.axes;
+      const a = ax && axesOf(ax.id);
       if (a) {
         const bounds: [string, string][] = l.kind === 'area' || l.kind === 'riemann' ? [['a', l.a], ['b', l.b]] : [['x', l.x]];
         for (const [f, src] of bounds) {
@@ -731,6 +766,12 @@ export function Viewport() {
       svg.setPointerCapture(e.pointerId);
       const now = cameraAt(getState().doc, getState().time).values, at = frame?.camera?.view;
       orbitRef.current = { x: e.clientX, y: e.clientY, phi: now.phi ?? at?.phi ?? 0, theta: now.theta ?? at?.theta ?? -90, to: null };
+      return;
+    }
+    if (tool === 'frame') {
+      svg.setPointerCapture(e.pointerId);
+      const inside = Math.abs(p[0] - picture.center[0]) < picture.width / 2 - 6 * unit && Math.abs(p[1] - picture.center[1]) < picture.width / aspect / 2 - 6 * unit;
+      frameRef.current = { start: p, resize: !inside, from: picture };
       return;
     }
     if (tool !== 'select') {
@@ -774,6 +815,16 @@ export function Viewport() {
       o.to = to;
       return previewEdit((d) => setCamera(d, getState().time, to));
     }
+    if (tool === 'frame') {
+      const f = frameRef.current;
+      if (!f) return;
+      const { center: c, width } = f.from;
+      if (f.resize) {
+        const far = (q: Pt) => Math.max(Math.abs(q[0] - c[0]), Math.abs(q[1] - c[1]) * aspect);
+        setFraming({ center: c, width: Math.max(0.5, Math.round(width * (far(p) / Math.max(0.01, far(f.start))) * 100) / 100) });
+      } else setFraming({ width, center: snapPt([c[0] + p[0] - f.start[0], c[1] + p[1] - f.start[1]]) });
+      return;
+    }
     if (tool !== 'select') {
       const at = floorPoint(p);
       if (!at) return setCursor(null);
@@ -794,6 +845,8 @@ export function Viewport() {
       return setMarquee({ ...marquee, b: p });
     }
     if (geoDrag) {
+      const p = overLevel(localPoint(e, e.currentTarget), geoDrag.id);
+      if (!p) return;
       const moved = geoDrag.moved || dist(p, geoDrag.start) > 2 * unit;
       if (moved) previewEdit((d) => void applyGeoDrag(d, geoDrag, p, null));
       return setGeoDrag({ ...geoDrag, moved, last: p });
@@ -822,6 +875,11 @@ export function Viewport() {
       setState({ previewDoc: null });
       if (getState().record) moveCamera(to);
       else commitEdit((d) => setCamera(d, getState().time, to));
+      return;
+    }
+    if (frameRef.current) {
+      frameRef.current = null;
+      if (framing) framePicture(framing.center, framing.width);
       return;
     }
     if (strokeRef.current) {
@@ -902,7 +960,8 @@ export function Viewport() {
       return;
     }
     if (getState().record && o && (!o.link || standsAlone(o))) return toast('Handles edit the starting shape; turn off Record to use them');
-    const p = localPoint(e, svg);
+    const p = overLevel(localPoint(e, svg), id);
+    if (!p) return toast('The level it is on is seen edge-on here: turn the view to change it');
     setGeoDrag({ id, handle, start: p, moved: false, last: p });
   };
 
@@ -930,11 +989,15 @@ export function Viewport() {
         <button className="ghost small tab-btn" title="The same scene as manim code" onClick={() => setState({ centerTab: 'code' })}>Code</button>
         {record && <span className="rec-badge">● REC</span>}
         <div className="tools" role="toolbar" aria-label="Drawing tools" data-tour="tools">
-          {[...TOOLS, ...(is3D(doc) ? [ORBIT] : [])].map((t) => (
+          {toolsOf(doc).map((t) => (
             <button key={t.tool} className={`tool-btn ${tool === t.tool ? 'on' : ''}`} title={t.hint} aria-label={t.label} onClick={() => setState({ tool: t.tool })}>{t.icon}</button>
           ))}
         </div>
-        {tool !== 'select' && tool !== 'orbit' && (
+        {view && tool !== 'select' && tool !== 'orbit' && (
+          <label className="entry" title="The height (z) things are drawn at">z <ScrubNumber value={level} step={0.05} precision={2} onChange={(v) => setState({ drawLevel: v })} /></label>
+        )}
+        {drawPath && <span className="small">The path of <b className="mono">{drawPath}</b>: hold the button and draw, or click points</span>}
+        {tool !== 'select' && tool !== 'orbit' && tool !== 'frame' && (
           <form className="entry" onSubmit={(e) => { e.preventDefault(); submitEntry(); }}>
             <input className="field mono" value={entry} placeholder={ENTRY_HINT[tool][Math.min(draft?.points.length ?? 0, ENTRY_HINT[tool].length - 1)] ?? ''} onChange={(e) => setEntry(e.target.value)} title="Exact entry: type and press Enter" />
           </form>
@@ -971,7 +1034,7 @@ export function Viewport() {
             }
           }}
         >
-          {frame?.image && <img className={`frame ${error ? 'stale' : ''}`} src={frame.image} draggable={false} alt="" />}
+          {frame?.image && <img className={`frame ${error ? 'stale' : ''}`} src={frame.image} draggable={false} alt="" style={tool === 'frame' ? { transform: 'scale(0.5)' } : undefined} />}
           <FrameStatus />
           {video?.url && <video ref={videoRef} className={`frame ${showVideo ? '' : 'hidden'}`} src={video.url} preload="auto" muted playsInline />}
           <svg className="overlay" width={size.w} height={size.h} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
@@ -980,7 +1043,19 @@ export function Viewport() {
             onContextMenu={onContext}
             onDoubleClick={() => tool === 'select' && (document.querySelector('.inspector .scroll') as HTMLElement | null)?.focus()}
           >
-            {(drag?.moved || dropPoint || (tool !== 'select' && snap)) && !view && <Grid toPx={toPx} cam={cam} />}
+            {tool === 'frame' && (() => {
+              const h = picture.width / aspect;
+              const [x0, y0] = toPx(picture.center[0] - picture.width / 2, picture.center[1] + h / 2), [x1, y1] = toPx(picture.center[0] + picture.width / 2, picture.center[1] - h / 2);
+              return (
+                <g className="framing">
+                  {visible.map((o) => { const [a, b] = toPx(o.box![0], o.box![3]), [c, d] = toPx(o.box![2], o.box![1]); return <rect key={o.id} className="outline" x={a} y={b} width={Math.max(1, c - a)} height={Math.max(1, d - b)} />; })}
+                  <rect className="picture" x={x0} y={y0} width={x1 - x0} height={y1 - y0} />
+                  {[[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y], i) => <rect key={i} className="handle" x={x - 5} y={y - 5} width={10} height={10} style={{ cursor: i === 0 || i === 3 ? 'nwse-resize' : 'nesw-resize' }} />)}
+                  <text className="box-label" x={x0} y={y0 - 8}>{fmt(picture.width)} wide at ({fmt(picture.center[0])}, {fmt(picture.center[1])})</text>
+                </g>
+              );
+            })()}
+            {(drag?.moved || dropPoint || (tool !== 'select' && tool !== 'frame' && snap)) && !view && <Grid toPx={toPx} cam={cam} />}
             {visible.map((o) => {
               if (selIds.includes(o.id) || o.id !== hover) return null;
               const [x0, y0] = toPx(o.box![0], o.box![3]);
@@ -1053,7 +1128,7 @@ export function Viewport() {
               return <rect key={look} x={x0 - 4} y={y0 - 4} width={x1 - x0 + 8} height={y1 - y0 + 8} className={look} />;
             })}
             {handles.map((h) => {
-              const [x, y] = toPx(...h.pt);
+              const [x, y] = levelPx(h.pt, selInfo?.z);
               if (h.kind === 'bound') {
                 return (
                   <g key={h.id} className="bound-handle" onPointerDown={(e) => startHandleDrag(e, selInfo!.id, h.id)}>
@@ -1063,7 +1138,7 @@ export function Viewport() {
                 );
               }
               if (h.from) {
-                const [fx, fy] = toPx(...h.from);
+                const [fx, fy] = levelPx(h.from, selInfo?.z);
                 return (
                   <g key={h.id}>
                     <line className="pull" x1={fx} y1={fy} x2={x} y2={y} />
@@ -1091,7 +1166,7 @@ export function Viewport() {
               const [x1, y1] = toPx(Math.max(marquee.a[0], marquee.b[0]), Math.min(marquee.a[1], marquee.b[1]));
               return <rect className="canvas-marquee" x={x0} y={y0} width={x1 - x0} height={y1 - y0} />;
             })()}
-            {tool !== 'select' && <DraftPreview tool={tool} pts={stroke ?? draftPts} live={stroke ? undefined : live} toPx={floorPx} />}
+            {tool !== 'select' && tool !== 'frame' && <DraftPreview tool={tool} pts={stroke ?? draftPts} live={stroke ? undefined : live} toPx={floorPx} />}
             {tool !== 'select' && cursor && (
               <g className={`snap-mark ${cursor.kind}`}>
                 <circle cx={floorPx(...cursor.pt)[0]} cy={floorPx(...cursor.pt)[1]} r={cursor.obj || cursor.curve || cursor.meet ? 7 : 4} />
@@ -1127,7 +1202,7 @@ export function Viewport() {
 
 type Rec = ((param: string, value: number) => void) | null;
 const fmtN = (v: number) => Math.round(v * 1000) / 1000;
-const fmtV = (p: Pt) => `np.array([${fmt(p[0])}, ${fmt(p[1])}, 0])`;
+const fmtV = (p: Pt, z = 0) => `np.array([${fmt(p[0])}, ${fmt(p[1])}, ${fmt(z)}])`;
 
 /** Offset between where a free shape's arguments say it is and where it is drawn now (animations may have moved it). */
 function frameOffset(shape: Shape, info: ObjInfo): Pt {
@@ -1257,8 +1332,8 @@ function Handles({ name, box, rotation, toPx, onDown, moveOnly, point, turned, b
   const pts: [Handle, number, number, string][] = [
     ['nw', L, T, 'nwse-resize'], ['ne', R, T, 'nesw-resize'], ['sw', L, B, 'nesw-resize'], ['se', R, B, 'nwse-resize'],
   ];
-  if (!small) pts.push(['n', mx, T, 'ns-resize'], ['s', mx, B, 'ns-resize'], ['w', L, my, 'ew-resize'], ['e', R, my, 'ew-resize']);
-  const showScale = !moveOnly && !point && !turned && !bare;
+  if (!small && !turned) pts.push(['n', mx, T, 'ns-resize'], ['s', mx, B, 'ns-resize'], ['w', L, my, 'ew-resize'], ['e', R, my, 'ew-resize']);
+  const showScale = !moveOnly && !point && !bare;
   return (
     <g transform={rotation ? `rotate(${-rotation} ${mx} ${my})` : undefined}>
       <rect x={L} y={T} width={R - L} height={B - T} className={`sel-box ${bare ? 'multi' : ''}`} onPointerDown={(e) => onDown(e, 'move')} />

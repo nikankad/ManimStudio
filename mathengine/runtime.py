@@ -467,6 +467,7 @@ def _as_seen(info: dict, mob: Any, cam: Any) -> None:
     flat = getattr(cam, "fixed_in_frame_mobjects", ())
     if not any(x in flat for x in mob.get_family()):  # (a title fixed to the frame isn't turned)
         info["box"] = box(mob)
+        info["flat"] = {k: info[k] for k in ("geom", "path", "axes") if k in info}  # as it is, for its handles
         for k in ("geom", "path", "axes", "parts"):
             info.pop(k, None)
 

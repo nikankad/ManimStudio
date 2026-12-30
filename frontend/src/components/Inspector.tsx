@@ -5,7 +5,8 @@ import { fadeOutRest,
   timecode, toast, toggleDisabled, updateDoc, useSignature, useStore, ensureSignature, setMarker, deleteMarker,
 } from '../store';
 import { addChild, anchorTo, compoundOf, compounds, EPS, isClause, findAnim, layout, MARKER_CATEGORIES, markerTime, findStep, groupAnims, literal, newAnim, removeIds, reorder, retime, targetsOf, partSteps, setupRange, ungroup, walk, type AnimRef } from '../timeline';
-import { ratePath } from './rates';
+import { EaseCurve } from './EaseCurve';
+import { drawnEase, ratePath } from './rates';
 import { CodeArea } from './CodeArea';
 import { animLabel, markerWhere, stepLabel } from './Timeline';
 import { evalNumber, formatChain, NAME, parseChain, splitTop } from '../pyparse';
@@ -1088,11 +1089,15 @@ function EaseRow({ anim, step, nested, def }: { anim: Anim; step: Step; nested: 
               <svg className="rate-icon" viewBox="0 0 24 16" aria-hidden="true"><path d={ratePath(rate, 24, 16)} /></svg>{label}
             </button>
           ))}
+          <button className={drawnEase(current) ? 'on' : ''} aria-pressed={!!drawnEase(current)} title="Draw your own: rate_func=bezier([…])" onClick={() => !drawnEase(current) && set('bezier([0, 0, 1, 1])')}>
+            <svg className="rate-icon" viewBox="0 0 24 16" aria-hidden="true"><path d={ratePath(drawnEase(current) ? current : 'bezier([0, -0.6, 1.6, 1])', 24, 16)} /></svg>Draw
+          </button>
         </div>
       </div>
+      <EaseCurve value={current} onChange={set} />
       {(!known || onPlay) && (
         <p className="muted small ease-note">
-          {!known && <>Easing: <span className="mono">{current}</span>. </>}
+          {!known && !drawnEase(current) && <>Easing: <span className="mono">{current}</span>. </>}
           {onPlay && <>Set on <button className="link" onClick={() => selectClips([step.id])}>self.play</button>: it applies to every animation playing with this one.</>}
         </p>
       )}
