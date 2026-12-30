@@ -77,6 +77,20 @@ def test_a_class_built_on_a_shape():
         drawing.leave(doc, "Pi", inner)
 
 
+@pytest.mark.parametrize("init", ["super().__init__(**kwargs)", "VGroup.__init__(self, **kwargs)", "super().__init__()"])
+def test_super_stays_where_it_was(init):
+    code = SRC.replace("super().__init__(**kwargs)", "big = size * 2\n        " + init).replace("radius=size", "radius=big")
+    doc = import_code(code).doc
+    assert src(drawing.leave(doc, "Pi", drawing.enter(doc, "Pi"))) == code
+
+
+def test_a_shape_made_last():
+    code = SRC.replace("class Pi(VGroup)", "class Pi(Square)").replace("        super().__init__(**kwargs)\n", "").replace(
+        "        self.arrange(RIGHT)\n", "        Square.__init__(self, side_length=size, **kwargs)\n        self.arrange(RIGHT)\n")
+    doc = import_code(code).doc
+    assert src(drawing.leave(doc, "Pi", drawing.enter(doc, "Pi"))) == code
+
+
 def test_members_given_to_super():
     code = '''from manim import *
 
@@ -85,7 +99,12 @@ class Pair(VGroup):
     def __init__(self, label):
         a = Square()
         t = Text(label)
-        super().__init__(a, t)
+
+        super().__init__(
+            a,
+            t,
+        )
+        self.arrange(RIGHT)
 
 
 class Main(Scene):
@@ -98,8 +117,11 @@ class Main(Scene):
     r = runtime.run(inner, 0.0)
     assert not r.error and {o["name"] for o in r.objects if o["visible"]} == {"a", "t"}
     out = src(drawing.leave(doc, "Pair", inner))
-    assert "def __init__(self, label):" in out and "self.add(a, t)" in out  # (said another way, the same drawing)
+    assert "def __init__(self, label):" in out and out == code
     assert not runtime.run(import_code(out).doc, 0.0).error
+    next(s for s in inner["timeline"] if s["kind"] == "add")["targets"].pop()
+    out = src(drawing.leave(doc, "Pair", inner))
+    assert "super().__init__()" in out and "self.add(a)" in out
 
 
 def test_what_cant_be_opened_says_why():

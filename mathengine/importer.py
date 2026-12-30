@@ -146,19 +146,33 @@ class _Source:
         """Whether a blank line separates line ``after`` from line ``before`` (1-based, both excluded)."""
         return any(not self.lines[k - 1].strip() for k in range(after + 1, before))
 
-    def comments_above(self, line: int, floor: int) -> tuple[int, str]:
-        """The full-line comments directly above ``line`` (below line ``floor``): (first line, text)."""
+    def comments_above(self, line: int, floor: int, apart: bool = True) -> tuple[int, str]:
+        """The full-line comments above ``line`` (below line ``floor``): (first line, text). ``apart``: those with blank
+        lines under them too, which the text has as well."""
         i = line - 1
         found: list[str] = []
-        while i > floor and self.lines[i - 1].strip().startswith("#"):
-            found.insert(0, self.lines[i - 1].strip())
+        first = line
+        while i > floor and ((text := self.lines[i - 1].strip()).startswith("#") or apart and not text):
+            found.insert(0, text)
+            if text:
+                first = i
             i -= 1
-        return i + 1, "\n".join(found)
+        return first, "\n".join(found[first - i - 1:])
 
 
 def _first_line(node: ast.AST) -> int:
     decorators = getattr(node, "decorator_list", None) or []
     return min([node.lineno] + [d.lineno for d in decorators])
+
+
+def _end_of(lines: list[str], node: ast.AST) -> int:
+    """The last line of a class or function, comments at the end of its body included."""
+    end = i = node.end_lineno or node.lineno
+    while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("#") and len(lines[i]) - len(lines[i].lstrip()) > node.col_offset):
+        i += 1
+        if lines[i - 1].strip():
+            end = i
+    return end
 
 
 def _object_name(node: ast.AST) -> str | None:
@@ -600,7 +614,7 @@ class _Importer:
                 self.add_step(step, self.s.comments_above(line, prev_end)[1], self.header_comment(line))
             if ids:
                 self.reused_steps.add(step["id"])
-            if len(body) == 1 and isinstance(body[0], ast.Pass):  # codegen writes it for an empty body
+            if len(body) == 1 and isinstance(body[0], ast.Pass) and not self.s.comments_above(body[0].lineno, line)[1]:  # codegen writes it for an empty body
                 body = []
             self.run(body, line)
             prev_end = (body[-1].end_lineno or body[-1].lineno) if body else line
@@ -1092,7 +1106,7 @@ def _header(src: _Source, tree: ast.Module, scenes: list[ast.ClassDef], config: 
     class (code after them can use them, so it stays after them); reads ``config.x = …`` into ``config``. A statement one of
     the definitions generates (``def_statements``) is that definition, kept as one."""
     first, last = scenes[0], scenes[-1]
-    drop: set[int] = set(range(_first_line(first), (last.end_lineno or last.lineno) + 1))
+    drop: set[int] = set(range(_first_line(first), _end_of(src.lines, last) + 1))
 
     def skip(node: ast.AST) -> None:
         drop.update(range(_first_line(node), (node.end_lineno or node.lineno) + 1))
@@ -1136,7 +1150,12 @@ def _members(src: _Source, scene: ast.ClassDef, construct_fn: ast.FunctionDef) -
         first, _ = src.comments_above(start, prev_end)
         prev_end = node.end_lineno or node.lineno
         if node is construct_fn:
+            if first < start:
+                before.append(src.block(first, start - 1))
+            prev_end = _end_of(src.lines, node)
             continue
+        if node is scene.body[-1]:
+            prev_end = _end_of(src.lines, scene)
         text = src.block(first, prev_end)
         (before if node.lineno < construct_fn.lineno else after).append(text)
     return "\n\n".join(before), "\n\n".join(after)
@@ -1145,7 +1164,7 @@ def _members(src: _Source, scene: ast.ClassDef, construct_fn: ast.FunctionDef) -
 def _scene_sources(code: str) -> dict[str, str]:
     """The text of each scene class in ``code``, by name."""
     lines = code.split("\n")
-    return {n.name: "\n".join(lines[_first_line(n) - 1:n.end_lineno]).rstrip() for n in ast.parse(code).body if isinstance(n, ast.ClassDef)}
+    return {n.name: "\n".join(lines[_first_line(n) - 1:_end_of(lines, n)]).rstrip() for n in ast.parse(code).body if isinstance(n, ast.ClassDef)}
 
 
 def _match_scenes(names: list[str], base: list[dict]) -> dict[str, dict]:
@@ -1179,6 +1198,7 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None, p
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
     known_scenes = _manim_scenes()
     scenes = [n for n in classes.values() if _is_scene_class(n, known_scenes, classes) and _has_construct(n)]
+    scenes.sort(key=lambda n: n.lineno)  # (of a name used twice the last counts: the first is code above it)
     if not scenes:
         raise CodeError("There is no Scene in this code: manim renders classes like `class MyScene(Scene):` with a "
                         "`def construct(self):` method.")
@@ -1204,7 +1224,7 @@ def import_code(code: str, scene: str | None = None, base: dict | None = None, p
         shared["defs"] = copy.deepcopy(base["defs"])
     if footer:
         shared["footer"] = footer
-    between = [""] + ["\n".join(src.lines[a.end_lineno:_first_line(b) - 1]) for a, b in zip(scenes, scenes[1:])]
+    between = [""] + ["\n".join(src.lines[_end_of(src.lines, a):_first_line(b) - 1]) for a, b in zip(scenes, scenes[1:])]
 
     ns = dict(vars(catalog.manim()))
     from manim.utils import rate_functions
@@ -1258,6 +1278,10 @@ def _read_scene(src: _Source, node: ast.ClassDef, classes: dict[str, ast.ClassDe
         doc["scene"]["members"] = before
     if after:
         doc["scene"]["members_after"] = after
+
+    ending = src.lines[construct_fn.end_lineno:_end_of(src.lines, construct_fn)]
+    if ending:  # comments after its last statement
+        doc["scene"]["ending"] = "\n".join(ln.strip() for ln in ending)
 
     imp = _Importer(src, ns, base)
     own: list[str] = []  # methods defined in the class, and in the file's classes it is made from

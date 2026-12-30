@@ -481,13 +481,13 @@ class S(Scene):
     doc = import_code(src).doc
     rows = [(s["kind"], s.get("target") or s.get("targets"), s.get("op"), s.get("value") or s.get("chain")) for s in doc["timeline"]]
     assert rows == [
-        ("assign", "k", "=", "2"), ("assign", "k", "+=", "1"), ("assign", "a, b", "=", "Dot(), Square()"),
+        ("assign", "k", "=", "2"), ("assign", "k", "+=", "1"),
         ("apply", "Text", None, ".set_default(color=YELLOW)"), ("apply", "VGroup(a, b)", None, ".arrange(RIGHT, buff=k)"),
         ("assign", "make", "=", "lambda n: VGroup(*[Circle() for _ in range(n)])"), ("apply", "make(2)", None, ".shift(UP)"),
         ("add", ["*row", "VGroup(a, b)"], None, None), ("play", None, None, None), ("remove", ["a"], None, None),
         ("apply", "Text", None, ".set_default()")], rows
-    assert [o["name"] for o in doc["objects"]] == ["row"]
-    play = doc["timeline"][8]
+    assert [(o["name"], o["ctor"]) for o in doc["objects"]] == [("a", "Dot"), ("b", "Square"), ("row", "VGroup")]  # (a, b = … makes two)
+    play = doc["timeline"][7]
     assert [(a["cls"], a.get("src"), a["target"]) for a in play["anims"]] == [("expr", "*[FadeIn(m) for m in row]", ""), ("FadeIn", None, "a")]
     out = codegen.generate(doc, latex=True).source
     assert _construct(out) == _construct(src), out
@@ -749,3 +749,24 @@ class S(Scene):
 '''
     gen = codegen.generate(import_code(src).doc, latex=True)
     assert not [d for d in gen.diagnostics if "on screen" in d.get("message", "")], gen.diagnostics
+
+
+@pytest.mark.parametrize("body", [
+    "a = Dot()\n        # a note\n\n        b = Dot()\n        self.add(a, b)",
+    "a = Dot()\n        # one\n\n        # another\n        self.play(FadeIn(a))\n        # the end",
+    "a = Dot()\n        self.add(a)\n\n        # the end\n\n        # really",
+    "for i in range(2):\n            # nothing yet\n            pass\n        self.wait()",
+    "# first\n\n        for i in range(2):\n            self.wait()\n            # after the wait\n\n            self.wait()",
+])
+def test_comments_with_a_blank_line_under_them_stay(body):
+    code = f"from manim import *\n\n\nclass A(Scene):\n    def construct(self):\n        {body}\n"
+    assert codegen.generate(import_code(code).doc, latex=True).source == code
+
+
+def test_a_class_name_used_twice_doesnt_grow_the_file():
+    one = "class A(Scene):\n    def construct(self):\n        self.wait({})\n"
+    code = "from manim import *\n\n\n" + one.format(1) + "\n\n" + one.replace("A", "B").format(1) + "\n\n" + one.format(2)
+    doc = import_code(code).doc
+    out = codegen.generate(doc, latex=True).source
+    assert out.count("class A") == 2
+    assert codegen.generate(import_code(out, base=doc).doc, latex=True).source == out

@@ -621,7 +621,9 @@ def _emit_scene(w: _Writer, doc: dict, plan: construct.Plan, preview: bool, span
     while open_:
         close(open_[-1])
 
-    if len(w.lines) == start_len:
+    for line in str(scene["ending"]).split("\n") if scene.get("ending") and not preview else ():
+        emit(line if not line or line.startswith("#") else f"# {line}", ("header", "ending"), B)
+    if len(w.lines) == start_len or not [ln for ln in w.lines[start_len:] if ln.strip() and not ln.strip().startswith("#")]:
         emit("pass", None, B)
     after = (scene.get("members_after") or "").strip("\n")
     if after:
@@ -831,10 +833,9 @@ def _with_eol(elem: dict, lines: list[str]) -> list[str]:
 
 
 def _emit_comment(elem: dict, emit, B: int, ref: tuple[str, str]) -> None:
-    for line in (elem.get("comment") or "").splitlines():
+    for line in (elem.get("comment") or "").split("\n") if elem.get("comment") else ():
         line = line.strip()
-        if line:
-            emit(line if line.startswith("#") else "# " + line, ref, B)
+        emit(line if not line or line.startswith("#") else "# " + line, ref, B)
 
 
 NAME = re.compile(r"^(self\.)?[A-Za-z_]\w*$")

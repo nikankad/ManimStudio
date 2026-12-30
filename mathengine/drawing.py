@@ -74,6 +74,12 @@ def _is_super(node: ast.stmt) -> bool:
     return isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "__init__"
 
 
+def _given(call: ast.Call) -> list[ast.expr]:
+    """What the base class is given by position: without the self of ``VGroup.__init__(self, …)``."""
+    args = call.args
+    return args[1:] if args and isinstance(args[0], ast.Name) and args[0].id == "self" else args
+
+
 def drawable(source: str) -> list[str]:
     """The classes of a file that draw themselves, so they can be opened."""
     from manim import Mobject, Scene
@@ -136,7 +142,7 @@ def enter(doc: dict, name: str, given: dict[str, str] | None = None) -> dict:
     if kw and kw in used:
         lines.append(f"{kw} = {{}}")
     group = base in _GROUPS
-    args = [ast.get_source_segment(source, a) for a in call.args]
+    args = [ast.get_source_segment(source, a) for a in _given(call)]
     here = f"self.add({', '.join(args)})" if group and args else ""
     if not group:
         named = [f"{k.arg}={ast.get_source_segment(source, k.value)}" for k in call.keywords if k.arg]
@@ -148,7 +154,9 @@ def enter(doc: dict, name: str, given: dict[str, str] | None = None) -> dict:
     end = supers[0].end_lineno
     start = fn.body[0].lineno if not (isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant)) else fn.body[0].end_lineno + 1
     first = textwrap.dedent("\n".join(body[start - 1: supers[0].lineno - 1])).strip("\n")
-    rest = textwrap.dedent("\n".join(body[end: fn.end_lineno])).strip("\n")
+    rest = textwrap.dedent("\n".join(body[end: fn.end_lineno])).rstrip()
+    if not (first and rest.startswith("\n")) or here:
+        rest = rest.strip("\n")
     construct = "\n".join(x for x in ["\n".join(lines), first, here, rest] if x) or "pass"
 
     others = [_segment(source, _first(m), m.end_lineno) for m in cls.body
@@ -185,7 +193,12 @@ def leave(doc: dict, name: str, inner: dict) -> dict:
     left = [p for p, _ in params]
     stmts = list(construct.body)
     itself: ast.Call | None = None
+    members = _given(call.value) if group else []  # super().__init__(a, b): shown inside as self.add(a, b)
+    adds = f"self.add({', '.join(ast.unparse(a) for a in members)})" if members else None
+    added = False
     drop: list[tuple[int, int]] = []
+    was_before = {ast.dump(s) for s in fn.body[: fn.body.index(call)]}
+    place = construct.body[0].lineno  # the line super().__init__ goes back to: after what came before it
     for s in stmts:
         target = s.targets[0].id if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name) else None
         if target in left:
@@ -195,10 +208,18 @@ def leave(doc: dict, name: str, inner: dict) -> dict:
             head.discard(target)
         elif not group and target == OWN and itself is None and isinstance(s.value, ast.Call):
             itself = s.value
+            place = s.lineno
         elif not group and isinstance(s, ast.Expr) and ast.unparse(s) == f"self.add({OWN})":
             pass
+        elif adds and not added and ast.unparse(s) == adds:
+            added = True
+            place = s.lineno
         else:
+            if group and not added and ast.dump(s) in was_before:
+                place = s.end_lineno + 1
             continue
+        if place == s.lineno and s is not construct.body[-1] and itself is not getattr(s, "value", None) and not (added and ast.unparse(s) == adds):
+            place = s.end_lineno + 1
         drop.append((s.lineno, s.end_lineno))
     if isinstance(construct.body[0], ast.Pass):
         drop.append((construct.body[0].lineno, construct.body[0].end_lineno))
@@ -209,27 +230,34 @@ def leave(doc: dict, name: str, inner: dict) -> dict:
     for p, default in params:
         if default is not None and p in new_default and new_default[p] != ast.get_source_segment(source, default):
             edits.append((default.lineno, default.col_offset, default.end_lineno, default.end_col_offset, new_default[p]))
+    me = ["self"] if len(_given(call.value)) < len(call.value.args) else []
     if group:
         kws = [ast.get_source_segment(source, k) or f"**{ast.unparse(k.value)}" for k in call.value.keywords]
-        up = f"{ast.unparse(call.value.func)}({', '.join(kws)})"
+        up = f"{ast.unparse(call.value.func)}({', '.join([*me, *kws])})"
+        if added:
+            up = textwrap.dedent(_segment(source, call.lineno, call.end_lineno))
     elif itself is None:
         raise CantOpen(f"{OWN} is what {name} is made from ({base}): it can't be deleted")
     else:
         stars = [f"**{ast.unparse(k.value)}" for k in call.value.keywords if k.arg is None]
         said = [ast.get_source_segment(drawn, a) for a in [*itself.args, *itself.keywords]]
-        up = f"{ast.unparse(call.value.func)}({', '.join([*said, *stars])})"
+        up = f"{ast.unparse(call.value.func)}({', '.join([*me, *said, *stars])})"
     lines = drawn.split("\n")
-    body = textwrap.dedent("\n".join(ln for i, ln in enumerate(lines, 1) if construct.body[0].lineno <= i <= construct.end_lineno
-                                     and not any(a <= i <= b for a, b in drop))).strip("\n")
-    # comments above the first statement belong to it
-    above = lines[construct.lineno: construct.body[0].lineno - 1]
-    note = textwrap.dedent("\n".join(above)).strip("\n")
-    if note and not drop:
-        body = note + "\n" + body
+    pad = " " * construct.body[0].col_offset
+    out = []
+    for i in range(construct.lineno + 1, construct.end_lineno + 2):  # (from the comments above its first statement)
+        if i == place:
+            if any(out):  # apart from what is before it, as it was
+                k = fn.body.index(call)
+                out += [""] * (call.lineno - fn.body[k - 1].end_lineno - 1 if k and not text[call.lineno - 2].strip() else 0)
+            out.append(textwrap.indent(up, pad))
+        if i <= construct.end_lineno and not any(a <= i <= b for a, b in drop):
+            out.append(lines[i - 1])
+    body = textwrap.dedent("\n".join(out)).strip("\n")
     has_doc = isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant)
     if has_doc:
-        up = ast.get_source_segment(source, fn.body[0]) + "\n" + up
-    new_body = textwrap.indent(up + ("\n" + body if body else ""), " " * fn.body[0].col_offset)
+        body = ast.get_source_segment(source, fn.body[0]) + "\n" + body
+    new_body = textwrap.indent(body, " " * fn.body[0].col_offset)
     text[fn.body[0].lineno - 1: fn.end_lineno] = new_body.split("\n")
     for l0, c0, l1, c1, value in sorted(edits, reverse=True):  # (all above the body, from the last)
         one, last = text[l0 - 1].encode(), text[l1 - 1].encode()

@@ -21,7 +21,7 @@ Format history (each upgrade is explicit and lossless):
   Optional, for code read with importer.py (manim code -> document): objects may carry ``after`` (the
   step they are created after, as in the code; none: at the top of construct()) and ``comment`` (comment
   lines above them in the code), steps may carry ``comment``, and ``scene`` may carry ``members`` and
-  ``members_after`` (other code of the scene class, before and after construct()).
+  ``members_after`` (other code of the scene class, before and after construct()), ``ending`` (comments at its end).
 * 5: a project is a whole video: every scene of the manim file, in order. The document itself is the scene being
   edited (``scene``, ``objects``, ``timeline``, ``markers``); ``scenes`` holds the others, each with those same
   four, and ``scene_at`` says how many of them come before it. ``scene`` may carry ``above``: the file's text between
